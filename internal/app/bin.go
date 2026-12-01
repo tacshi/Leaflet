@@ -190,7 +190,7 @@ func binIcon(it store.BinItem) string {
 }
 
 func (a *App) binRow(c *ui.Context, it store.BinItem, pal *theme.Palette) {
-	row := ui.ButtonBase(c.Key("bin-row:"+binKey(it.BinRef))).Label(it.Title).Tooltip(it.Title).Padding(8, 10).Radius(7).Gap(10).
+	row := cutTip(ui.ButtonBase(c.Key("bin-row:"+binKey(it.BinRef))).Label(it.Title), it.Title).Padding(8, 10).Radius(7).Gap(10).
 		AlignItems(ui.Center).Justify(ui.Start).FillWidth()
 	switch {
 	case a.bin.pick == it.BinRef:
@@ -275,8 +275,7 @@ func (a *App) binShown(c *ui.Context, it store.BinItem, pal *theme.Palette) {
 func (a *App) binAlerts(c *ui.Context) {
 	if it := a.bin.purging; it != nil {
 		open := true
-		if ui.AlertDialog(c, &open, locales.BinDeleteForeverTitle(it.Title), locales.BinDeleteForeverMessage(),
-			locales.CommonCancel(), locales.BinDeleteForever()) == 1 {
+		if confirmDestructive(c, &open, locales.BinDeleteForeverTitle(it.Title), locales.BinDeleteForeverMessage(), locales.BinDeleteForever()) {
 			item := *it
 			a.purgeFromBin(func(cr *core.Core) error { return cr.PurgeBin(item.BinRef) }, locales.BinDeletedForever(item.Title))
 		}
@@ -286,8 +285,7 @@ func (a *App) binAlerts(c *ui.Context) {
 	}
 	if a.bin.emptying {
 		open := true
-		if ui.AlertDialog(c, &open, locales.BinEmptyTitle(binName()), locales.BinEmptyMessage(),
-			locales.CommonCancel(), locales.BinEmptyButton(binName())) == 1 {
+		if confirmDestructive(c, &open, locales.BinEmptyTitle(binName()), locales.BinEmptyMessage(), locales.BinEmptyButton(binName())) {
 			a.purgeFromBin((*core.Core).EmptyBin, locales.BinEmptied(binName()))
 		}
 		if !open {

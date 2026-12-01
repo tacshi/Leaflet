@@ -289,6 +289,7 @@ func (a *App) searchDialog(c *ui.Context) {
 		}
 		if len(d.hits) > 0 {
 			d.hitList.Selected = &d.hitIndex
+			d.hitList.KeepAccent = true // the search field takes the keys that move the choice
 			d.hitList.Label = func(i int) string { return d.hits[i].Title }
 			hits := ui.List(c, &d.hitList, len(d.hits), func(i int) {
 				h := d.hits[i]

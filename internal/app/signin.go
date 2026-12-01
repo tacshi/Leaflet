@@ -338,8 +338,7 @@ func (a *App) signInAlert(c *ui.Context) {
 		return
 	}
 	open := true
-	if ui.AlertDialog(c, &open, locales.SigninAnyway(), locales.SigninRemovesUnsynced(s.lost, user.Email),
-		locales.CommonCancel(), locales.CommonSignIn()) == 1 {
+	if confirmDestructive(c, &open, locales.SigninAnyway(), locales.SigninRemovesUnsynced(s.lost, user.Email), locales.CommonSignIn()) {
 		s.asking = nil
 		a.useAccount(user, true)
 		return

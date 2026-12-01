@@ -59,6 +59,17 @@ func TestBinShowsRestoresAndDeletesForever(t *testing.T) {
 	if !tt.HasText(locales.BinDeleteForeverTitle("Drop me")) {
 		t.Fatalf("no alert in %v", tt.Texts())
 	}
+	// Enter cancels: deleting for good is not the alert's default.
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if a.st.IsPurged(drop.ID) || tt.HasText(locales.BinDeleteForeverTitle("Drop me")) {
+		t.Fatalf("after Enter: deleted forever %v, %v", a.st.IsPurged(drop.ID), tt.Texts())
+	}
+	if err := tt.Click(locales.BinDeleteForever()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click(locales.BinDeleteForever()); err != nil {
 		t.Fatal(err)
 	}

@@ -204,23 +204,24 @@ func (a *App) tree(c *ui.Context) {
 		}
 	}
 	s.List.Selected = &a.treeRow
+	// The open page stays in the accent while the editor has the keys: the
+	// gray of a list without them hardly shows on the sidebar.
+	s.List.KeepAccent = true
 	s.List.Header = func(i int) bool { return strings.HasPrefix(s.Item(i), "section:") }
 	s.List.Label = func(i int) string { return a.treeLabel(s.Item(i)) }
 	a.treeRows = a.treeRows[:0]
 	opened := s.Open.Len()
 	list := ui.Outline(c, s, roots, children, func(key string) { a.treeItem(c, key) }).Grow(1).Padding(0, 8, 12)
-	over, _ := ui.DragOver[treeDrag](list)
-	dropped, _ := ui.Drop[treeDrag](list)
-	switch d := over.(type) {
-	case pageDrag:
+	if d, ok := ui.DragOver[pageDrag](list); ok {
 		a.treeDrop(c, list, &d, nil)
-	case folderDrag:
+	}
+	if d, ok := ui.DragOver[folderDrag](list); ok {
 		a.treeFolderDrop(c, list, &d, nil)
 	}
-	switch d := dropped.(type) {
-	case pageDrag:
+	if d, ok := ui.Drop[pageDrag](list); ok {
 		a.treeDrop(c, list, nil, &d)
-	case folderDrag:
+	}
+	if d, ok := ui.Drop[folderDrag](list); ok {
 		a.treeFolderDrop(c, list, nil, &d)
 	}
 	pressed, clicked := a.treeIn.after(list)
@@ -274,6 +275,13 @@ func (in *treeInput) handled() { in.pressedAt, in.clickedAt = time.Time{}, time.
 // The keys still move the choice to them.
 func clickedOff(s *ui.OutlineState[string], row int, page func(key string) bool) bool {
 	return row >= 0 && row < s.Rows() && !page(s.Item(row))
+}
+
+// onAccent reports whether key is the item of row, the outline's chosen
+// row, and shows in the accent: what in it has a color of its own takes
+// OnAccent then.
+func onAccent(c *ui.Context, s *ui.OutlineState[string], row int, key string) bool {
+	return row >= 0 && row < s.Rows() && s.Item(row) == key && s.List.Emphasized(c)
 }
 
 // openRow returns the row of the first item is matches, with the items
@@ -372,8 +380,9 @@ func (a *App) treeItem(c *ui.Context, key string) {
 		a.treeRows = append(a.treeRows, treeRow{key, row.Bounds()})
 	}
 	hovered := row.Hovered()
+	accent := onAccent(c, &a.treeState, a.treeRow, key)
 	color := pal.Icon
-	if a.route.Kind == "page" && key == "page:"+a.route.ID {
+	if accent {
 		color = pal.OnAccent
 	}
 	button := func(name, icon, label string) ui.Element {
@@ -397,7 +406,7 @@ func (a *App) treeItem(c *ui.Context, key string) {
 				icon = "folder-open"
 			}
 			ui.Icon(c, theme.Icon(icon)).FontSize(15)
-			ui.Text(c, f.Name).FontSize(13.5).Grow(1).SingleLine().Tooltip(f.Name)
+			cutTip(ui.Text(c, f.Name).FontSize(13.5).Grow(1).SingleLine(), f.Name)
 			tools(c, func() {
 				button("more", "ellipsis", locales.SidebarFolderActions()).PopoverMenuButton(func(m *ui.Menu) { a.folderMenu(m, f) })
 			})
@@ -423,8 +432,8 @@ func (a *App) treeItem(c *ui.Context, key string) {
 		}
 		row.Children(func() {
 			ui.Icon(c, theme.Icon("file-text")).FontSize(15)
-			title := ui.Text(c, p.DisplayTitle()).FontSize(13.5).Grow(1).SingleLine().Tooltip(p.DisplayTitle())
-			if open := a.route.Kind == "page" && a.route.ID == id; p.Title == "" && !open {
+			title := cutTip(ui.Text(c, p.DisplayTitle()).FontSize(13.5).Grow(1).SingleLine(), p.DisplayTitle())
+			if p.Title == "" && !accent {
 				title.TextColor(pal.TextMuted)
 			}
 			tools(c, func() {
@@ -455,7 +464,7 @@ func (a *App) treeItem(c *ui.Context, key string) {
 		}
 		row.Children(func() {
 			ui.Icon(c, theme.Icon("file")).FontSize(15)
-			ui.Text(c, f.Name).FontSize(13.5).Grow(1).SingleLine().Tooltip(f.Name)
+			cutTip(ui.Text(c, f.Name).FontSize(13.5).Grow(1).SingleLine(), f.Name)
 		})
 		row.PopoverMenu(func(m *ui.Menu) {
 			if m.Item(locales.CommonOpen()).Chosen() {
@@ -490,12 +499,6 @@ func (a *App) trashFile(f store.File) {
 type pageDrag struct{ id string }
 
 type folderDrag struct{ id string }
-
-// treeDrag is what the tree takes dropped below its rows: an element takes one type of value.
-type treeDrag interface{ inTree() }
-
-func (pageDrag) inTree()   {}
-func (folderDrag) inTree() {}
 
 const (
 	dropBefore = iota

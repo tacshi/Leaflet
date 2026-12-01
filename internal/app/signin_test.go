@@ -53,10 +53,21 @@ func TestSignInAsAnotherAccountAsks(t *testing.T) {
 		t.Fatalf("after Cancel: page %v, signed in %v", err, a.session.SignedIn)
 	}
 
-	a.settings.ICloudSync = true
+	// Enter cancels too: signing in removes what was not uploaded.
 	a.signedIn(other)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if _, err := a.st.Page(p.ID); err != nil || a.session.SignedIn || a.signIn.asking != nil {
+		t.Fatalf("after Enter: page %v, signed in %v", err, a.session.SignedIn)
+	}
+
+	a.settings.ICloudSync = true
+	a.signedIn(other)
+	tt.Frame()
+	if err := tt.Click(locales.CommonSignIn()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if _, err := a.st.Page(p.ID); err == nil {
 		t.Error("the previous account's page stayed")

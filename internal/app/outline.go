@@ -155,11 +155,16 @@ func (a *App) outlinePanel(c *ui.Context) {
 		}
 	}
 	ps.outline.List.Selected = &ps.outlineRow
+	ps.outline.List.KeepAccent = true // the heading read stays marked while the editor has the keys
 	ps.outline.List.Label = func(i int) string { return nodes[ps.outline.Item(i)].Delta().Plain() }
 	list := ui.Outline(c, &ps.outline, roots, func(id string) []string { return kids[id] }, func(id string) {
 		text := nodes[id].Delta().Plain()
 		if text == "" {
-			ui.Text(c, locales.OutlineUntitledHeading()).FontSize(13.5).TextColor(pal.TextMuted).SingleLine()
+			muted := pal.TextMuted
+			if onAccent(c, &ps.outline, ps.outlineRow, id) {
+				muted = pal.OnAccent.Alpha(0.75)
+			}
+			ui.Text(c, locales.OutlineUntitledHeading()).FontSize(13.5).TextColor(muted).SingleLine()
 			return
 		}
 		ui.Text(c, text).FontSize(13.5).SingleLine()

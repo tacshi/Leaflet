@@ -259,6 +259,23 @@ func selectBox(c *ui.Context, key string, value *string, options []string, displ
 	return sel
 }
 
+// confirmDestructive asks, while *open is true, whether to go on with
+// action, which deletes what can't be brought back, and reports whether
+// it was clicked: action shows in red, and Enter cancels.
+func confirmDestructive(c *ui.Context, open *bool, title, message, action string) bool {
+	return ui.AlertDialogWith(c, open, title, message,
+		ui.AlertButton{Label: locales.CommonCancel()}, ui.AlertButton{Label: action, Destructive: true}) == 1
+}
+
+// cutTip gives e, which shows text, text as its tooltip once a frame cut
+// it short with an ellipsis: whole, it says it already.
+func cutTip(e ui.Element, text string) ui.Element {
+	if e.Truncated() {
+		e.Tooltip(text)
+	}
+	return e
+}
+
 func accentBadge(c *ui.Context, text string) ui.Element {
 	pal := theme.Of(c)
 	return ui.Badge(c, text).Background(pal.AccentSoft).TextColor(pal.AccentText)
@@ -290,7 +307,7 @@ func tagChipOnAccent(c *ui.Context, name string) ui.Element {
 }
 
 func tagButton(c *ui.Context, name string) ui.Element {
-	b := tagLook(c, ui.ButtonBase(c.Key("tag:"+name)), name).Tooltip(name)
+	b := cutTip(tagLook(c, ui.ButtonBase(c.Key("tag:"+name)), name), name)
 	if b.Hovered() {
 		b.Background(tagColor(name).Alpha(0.26))
 	}

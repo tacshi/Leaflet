@@ -16,6 +16,7 @@ import (
 	"leaflet/internal/doc"
 	"leaflet/internal/remote"
 	"leaflet/internal/store"
+	"leaflet/internal/theme"
 	"leaflet/locales"
 )
 
@@ -896,8 +897,12 @@ func TestTreeArrowsGoByFolders(t *testing.T) {
 	}
 	notes, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
 	a.reloadAll()
+	folder := "folder:" + f.ID
+	var pageAccent, folderAccent bool
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+		pageAccent = onAccent(c, &a.treeState, a.treeRow, "page:"+notes.ID)
+		folderAccent = onAccent(c, &a.treeState, a.treeRow, folder)
 	}, 260, 600)
 	tt.Frame()
 	clickOn(t, tt, "Notes")
@@ -905,13 +910,20 @@ func TestTreeArrowsGoByFolders(t *testing.T) {
 	if a.route.ID != notes.ID {
 		t.Fatalf("route %+v", a.route)
 	}
-	folder := "folder:" + f.ID
+	if !pageAccent || folderAccent {
+		t.Errorf("with the page chosen: page on the accent %v, folder %v", pageAccent, folderAccent)
+	}
 	tt.Key(0, ui.KeyUp)
 	for range 3 {
 		tt.Frame()
 	}
 	if a.treeState.Open.Has(folder) || a.treeRow < 0 || a.treeState.Item(a.treeRow) != folder {
 		t.Fatalf("after Up: open %v, row %d", a.treeState.Open.Has(folder), a.treeRow)
+	}
+	// The open page's buttons and title leave the accent's colors with the
+	// choice: they would show white on the sidebar.
+	if pageAccent || !folderAccent {
+		t.Errorf("after Up: page on the accent %v, folder %v", pageAccent, folderAccent)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -1098,6 +1110,95 @@ func TestSettingsInTheAppMenu(t *testing.T) {
 		}
 	}
 	walk(items)
+}
+
+// A title shows whole in its tooltip only where the sidebar cuts it.
+func TestTitleTooltipOnlyWhenCut(t *testing.T) {
+	a := templatesApp(t)
+	a.settings.SidebarOpen = true
+	const whole, long = "Notes", "A page whose title is far too long for the sidebar to show"
+	for _, title := range []string{whole, long} {
+		if _, err := a.st.CreatePage(store.NewPageOptions{Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.reloadAll()
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	}, 260, 600)
+	tt.Frame()
+	tt.Frame()
+	// The row shows its title, and names it: a tooltip shows it once more.
+	tipped := func(title string) bool {
+		x, y := middleOf(t, tt, title)
+		tt.Move(x, y)
+		for range 20 {
+			tt.Advance(50 * time.Millisecond)
+			tt.Frame()
+		}
+		n := 0
+		for _, s := range tt.Texts() {
+			if s == title {
+				n++
+			}
+		}
+		tt.Move(0, 0)
+		tt.Advance(time.Second)
+		tt.Frame()
+		return n > 2
+	}
+	if tipped(whole) {
+		t.Errorf("%q, shown whole, has a tooltip", whole)
+	}
+	if !tipped(long) {
+		t.Errorf("%q, cut short, has no tooltip", long)
+	}
+}
+
+// The open page's row stays in the accent while another control has the
+// keys, as the editor has them: the gray of a list without the focus
+// hardly shows on the sidebar.
+func TestOpenPageStaysInTheAccent(t *testing.T) {
+	a := templatesApp(t)
+	a.settings.SidebarOpen = true
+	notes, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
+	a.reloadAll()
+	var other string
+	var accent ui.Color
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme.Apply(c)
+		accent = c.Theme().Accent
+		ui.Column(c).Width(260).FillHeight().Children(func() {
+			ui.TextInput(c.Key("other"), &other).Label("Other").AutoFocus()
+			a.sidebar(c)
+		})
+	}, 260, 600)
+	tt.Frame()
+	a.openPage(notes.ID)
+	tt.Frame()
+	tt.Frame()
+	if !tt.Focused("Other") {
+		t.Fatal("the field lost the keys")
+	}
+	if n := accentAcross(t, tt, 260, "Notes", accent); n < 100 {
+		t.Errorf("the open page's row has %d pixels of the accent", n)
+	}
+}
+
+// accentAcross counts the pixels of the accent on the line across the
+// window, width wide, through the middle of the text s.
+func accentAcross(t *testing.T, tt *ui.Tester, width float32, s string, accent ui.Color) int {
+	t.Helper()
+	_, y := middleOf(t, tt, s)
+	img := tt.Image()
+	scale := float32(img.Bounds().Dx()) / width
+	n := 0
+	for x := range img.Bounds().Dx() {
+		if p := img.RGBAAt(x, int(y*scale)); p.R == accent.R && p.G == accent.G && p.B == accent.B {
+			n++
+		}
+	}
+	return n
 }
 
 func clickOn(t *testing.T, tt *ui.Tester, s string) {

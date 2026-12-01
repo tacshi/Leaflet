@@ -66,6 +66,7 @@ func (a *App) tagsTree(c *ui.Context) {
 		}
 	}
 	s.List.Selected = &a.tagRow
+	s.List.KeepAccent = true // as the Pages tab's tree
 	s.List.Label = func(i int) string {
 		key := s.Item(i)
 		if tag, ok := strings.CutPrefix(key, "tag:"); ok {
@@ -107,6 +108,7 @@ func (a *App) tagItem(c *ui.Context, key string, counts map[string]int) {
 	pal := theme.Of(c)
 	row := ui.Row(c.Key("item:" + key)).Grow(1).Height(26).Gap(6).AlignItems(ui.Center)
 	hovered := row.Hovered()
+	accent := onAccent(c, &a.tagTree, a.tagRow, key)
 	if tag, ok := strings.CutPrefix(key, "tag:"); ok {
 		t := c.Theme()
 		band := tagColor(tag).Alpha(0.1)
@@ -114,17 +116,24 @@ func (a *App) tagItem(c *ui.Context, key string, counts map[string]int) {
 		row.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X - lead, Y: r.Y - pad + 1, W: r.W + lead + t.Space(2), H: r.H + 2*pad - 2}, band, t.Radius)
 		})
+		name, count := tagColor(tag).Mix(pal.Text, 0.35), pal.TextMuted
+		if accent {
+			name, count = pal.OnAccent, pal.OnAccent.Alpha(0.75)
+		}
 		row.Children(func() {
-			ui.Text(c, tag).FontSize(13.5).FontWeight(600).TextColor(tagColor(tag).Mix(pal.Text, 0.35)).SingleLine()
+			ui.Text(c, tag).FontSize(13.5).FontWeight(600).TextColor(name).SingleLine()
 			ui.Spacer(c)
 			tools(c, func() {
 				b := iconButton(c, "more", "ellipsis", locales.TagActions()).Size(22, 22).Padding(3).IgnoreInput(!hovered)
+				if accent {
+					b.TextColor(pal.OnAccent)
+				}
 				if !hovered {
 					b.Opacity(0)
 				}
 				b.PopoverMenuButton(func(m *ui.Menu) { a.tagMenu(m, tag) })
 			})
-			ui.Text(c, strconv.Itoa(counts[tag])).FontSize(12).TextColor(pal.TextMuted).Padding(0, 4)
+			ui.Text(c, strconv.Itoa(counts[tag])).FontSize(12).TextColor(count).Padding(0, 4)
 		})
 		row.PopoverMenu(func(m *ui.Menu) { a.tagMenu(m, tag) })
 		return
@@ -136,8 +145,8 @@ func (a *App) tagItem(c *ui.Context, key string, counts map[string]int) {
 	}
 	row.Children(func() {
 		ui.Icon(c, theme.Icon("file-text")).FontSize(15)
-		title := ui.Text(c, p.DisplayTitle()).FontSize(13.5).Grow(1).SingleLine().Tooltip(p.DisplayTitle())
-		if open := a.route.Kind == "page" && a.route.ID == id; p.Title == "" && !open {
+		title := cutTip(ui.Text(c, p.DisplayTitle()).FontSize(13.5).Grow(1).SingleLine(), p.DisplayTitle())
+		if p.Title == "" && !accent {
 			title.TextColor(pal.TextMuted)
 		}
 	})

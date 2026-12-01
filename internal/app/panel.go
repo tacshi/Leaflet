@@ -745,7 +745,7 @@ func (a *App) commentRow(c *ui.Context, cm store.Comment) {
 	ui.Column(c.Key(cm.ID)).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			avatar(c, cm.AuthorName, 20, cm.AuthorKind == "agent")
-			ui.Text(c, cm.AuthorName).FontSize(12.5).FontWeight(600).TextColor(pal.Text).SingleLine().MinWidth(0).Tooltip(cm.AuthorName)
+			cutTip(ui.Text(c, cm.AuthorName).FontSize(12.5).FontWeight(600).TextColor(pal.Text).SingleLine().MinWidth(0), cm.AuthorName)
 			if asked := a.askedBy(cm); asked != "" {
 				ui.Text(c, asked).FontSize(11.5).TextColor(pal.TextMuted).SingleLine().MinWidth(0)
 			}

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/store"
+	"leaflet/internal/theme"
 )
 
 func TestSearchList(t *testing.T) {
@@ -42,6 +43,40 @@ func TestSearchList(t *testing.T) {
 	}
 	if a.route.ID != ids[2] {
 		t.Errorf("a click opened %v", a.route)
+	}
+}
+
+// The chosen hit stays in the accent while the search field, not the
+// list, has the keys that move it.
+func TestSearchHitStaysInTheAccent(t *testing.T) {
+	a := templatesApp(t)
+	for _, title := range []string{"Plan A", "Plan B"} {
+		if _, err := a.st.CreatePage(store.NewPageOptions{Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.reloadAll()
+	a.openSearch()
+	var accent ui.Color
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme.Apply(c)
+		accent = c.Theme().Accent
+		a.searchDialog(c)
+	}, 900, 700)
+	tt.Frame()
+	tt.Type("plan")
+	tt.Frame()
+	if len(a.dialogs.hits) != 2 {
+		t.Fatalf("hits %+v", a.dialogs.hits)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	chosen := a.dialogs.hits[a.dialogs.hitIndex].Title
+	if chosen != "Plan B" {
+		t.Fatalf("Down chose %q", chosen)
+	}
+	if n := accentAcross(t, tt, 900, chosen, accent); n < 100 {
+		t.Errorf("the chosen hit has %d pixels of the accent", n)
 	}
 }
 

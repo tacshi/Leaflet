@@ -98,10 +98,11 @@ func (a *App) todosList(c *ui.Context) {
 		}
 	}
 	a.todoState.Selected = &a.todoRow
+	a.todoState.KeepAccent = true // as the Pages tab's tree
 	a.todoState.Key = func(i int) any { return days[i].Key() }
 	a.todoState.Label = func(i int) string { return todoDayTitle(days[i], now) }
 	list := ui.List(c, &a.todoState, len(days), func(i int) {
-		a.todoDayItem(c, days[i], i == a.todoRow, now, pal)
+		a.todoDayItem(c, days[i], i == a.todoRow && a.todoState.Emphasized(c), now, pal)
 	}).Grow(1).Padding(0, 8, 12)
 	a.todoIn.after(list)
 	if (list.Changed() || list.Submitted()) && a.todoRow >= 0 && a.todoRow < len(days) {
@@ -110,16 +111,16 @@ func (a *App) todosList(c *ui.Context) {
 }
 
 // todoDayItem is a day in the To-dos tab, with how many to-dos are left on it, in red for a day
-// gone by.
-func (a *App) todoDayItem(c *ui.Context, d todoDay, chosen bool, now time.Time, pal *theme.Palette) {
+// gone by, unless it shows on the accent.
+func (a *App) todoDayItem(c *ui.Context, d todoDay, accent bool, now time.Time, pal *theme.Palette) {
 	title := todoDayTitle(d, now)
 	ui.Row(c.Key("day:" + d.Key())).Grow(1).Height(26).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, theme.Icon("calendar")).FontSize(15)
-		ui.Text(c, title).FontSize(13.5).Grow(1).SingleLine().Tooltip(title)
+		cutTip(ui.Text(c, title).FontSize(13.5).Grow(1).SingleLine(), title)
 		count := ui.Text(c, strconv.Itoa(len(d.Todos))).FontSize(12).FontWeight(600).Shrink(0).
 			Label(locales.TodosDayLeft(len(d.Todos)))
 		switch {
-		case chosen:
+		case accent:
 		case d.Section == doc.TodoOverdue:
 			count.TextColor(pal.DangerText)
 		default:
@@ -188,7 +189,7 @@ func (a *App) dayPageHeader(c *ui.Context, id, title string, size float32, pal *
 	if strings.TrimSpace(title) == "" {
 		title = locales.CommonUntitled()
 	}
-	h := ui.ButtonBase(c.Key("day-page:"+id)).Label(title).Tooltip(title).Padding(4, 6).Margin(14, 0, 2).Gap(6).Radius(6).
+	h := cutTip(ui.ButtonBase(c.Key("day-page:"+id)).Label(title), title).Padding(4, 6).Margin(14, 0, 2).Gap(6).Radius(6).
 		AlignItems(ui.Center).Justify(ui.Start).TextColor(pal.TextMuted)
 	if h.Hovered() {
 		h.Background(pal.Hover).TextColor(pal.Text)

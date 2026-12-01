@@ -510,8 +510,7 @@ func (a *App) signOutAlert(c *ui.Context) {
 		return
 	}
 	open := true
-	if ui.AlertDialog(c, &open, locales.SettingsSignOutAnyway(), locales.SettingsSignOutUnsynced(s.unsynced),
-		locales.CommonCancel(), locales.CommonSignOut()) == 1 {
+	if confirmDestructive(c, &open, locales.SettingsSignOutAnyway(), locales.SettingsSignOutUnsynced(s.unsynced), locales.CommonSignOut()) {
 		a.leave(a.st.ForgetAccount, false)
 	}
 	if !open {
@@ -1223,8 +1222,7 @@ func (a *App) removeAlert(c *ui.Context) {
 	if p.AuthKind == "account" {
 		msg = locales.SettingsRemoveProviderAccount()
 	}
-	if ui.AlertDialog(c, &a.form.confirmRemove, locales.SettingsRemoveProviderTitle(p.Name), msg,
-		locales.CommonCancel(), locales.CommonRemove()) == 1 {
+	if confirmDestructive(c, &a.form.confirmRemove, locales.SettingsRemoveProviderTitle(p.Name), msg, locales.CommonRemove()) {
 		a.removeProvider(p.ID)
 	}
 }

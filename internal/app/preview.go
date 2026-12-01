@@ -160,8 +160,9 @@ func (a *App) previewPage(p *filePreview) {
 		p.failed, p.notice = true, err.Error()
 		return
 	}
+	// A file is read here as in a viewer of its own: Ctrl+wheel zooms it on Windows.
 	wv, err := a.win.NewWebView(mygo.WebViewOptions{BackgroundColor: mediaBackground(p.kind),
-		Page: mygo.PageOptions{Session: fileSession(), Untrusted: true, Autoplay: mygo.AutoplayAllow}})
+		Page: mygo.PageOptions{Session: fileSession(), Untrusted: true, Autoplay: mygo.AutoplayAllow, ZoomControl: true}})
 	if err != nil {
 		a.media.Revoke(address)
 		p.failed, p.notice = true, err.Error()

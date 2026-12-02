@@ -468,36 +468,22 @@ func cutFold(s, prefix string) (string, bool) {
 	return s, false
 }
 
+// tableRow splits a line of a table into its cells' Markdown, and reports whether it is the rule under the header.
+// It splits as GFM, and MyGo's parser, do: a pipe right after a backslash is the cell's, however many backslashes
+// come before it, and loses that backslash, so code's and a formula's \| are written \\|; any other pipe ends a cell.
 func tableRow(line string) (cells []string, rule bool) {
-	s := []rune(strings.TrimPrefix(strings.TrimSpace(line), "|"))
+	s := strings.TrimPrefix(strings.TrimSpace(line), "|")
 	var cell strings.Builder
-	spans := codeSpans[rune]{s: s}
-	maths := linkScan{s: s}
-	code := 0
 	for i := 0; i < len(s); i++ {
 		switch {
 		case s[i] == '\\' && i+1 < len(s) && s[i+1] == '|':
 			i++
-			cell.WriteRune('|')
-		case s[i] == '\\' && i+1 < len(s) && i >= code:
-			cell.WriteString(string(s[i : i+2]))
-			i++
+			cell.WriteByte('|')
 		case s[i] == '|':
 			cells = append(cells, cell.String())
 			cell.Reset()
-		case s[i] == '`' && i >= code:
-			if n := spans.span(i); n > 0 {
-				code = i + n
-			} else {
-				code = i + ticks(s[i:])
-			}
-			cell.WriteRune(s[i])
-		case s[i] == '$' && i >= code:
-			// A formula's backslashes are its TeX's, as code's are, and escape nothing but a pipe: \| is ‖.
-			code = i + maths.formula(i)
-			cell.WriteRune(s[i])
 		default:
-			cell.WriteRune(s[i])
+			cell.WriteByte(s[i])
 		}
 	}
 	if rest := cell.String(); rest != "" || len(cells) == 0 {

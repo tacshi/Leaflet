@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 func TestMarkdownBlocksReadsAReply(t *testing.T) {
@@ -73,13 +75,22 @@ func TestTableRowSplitsOnUnescapedPipes(t *testing.T) {
 	for line, want := range map[string][]string{
 		"| a | b |":         {"a", "b"},
 		`| a\|b | c |`:      {"a|b", "c"},
-		`| a\\| b |`:        {`a\\`, "b"},
+		`| a\\| b |`:        {`a\| b`},
+		`| a\\\| b | c |`:   {`a\\| b`, "c"},
+		"| $\\\\|x\\\\|$ |": {`$\|x\|$`},
 		`| \*x\* | y`:       {`\*x\*`, "y"},
 		"| `a\\|b` | c |":   {"`a|b`", "c"},
 		"| `a\\\\|b` | c |": {"`a\\|b`", "c"},
 	} {
 		if got, rule := tableRow(line); !reflect.DeepEqual(got, want) || rule {
 			t.Errorf("%q split as %q, %v, want %q", line, got, rule, want)
+		}
+		// Agents' answers show their tables through MyGo's parser, which must split the row alike: a header whose
+		// cells the rule under it does not match is no table.
+		md := parser.New(parser.GFM)
+		md.Set(line + "\n|" + strings.Repeat(" --- |", len(want)))
+		if md.Len() < 2 || md.Block(1).Kind != parser.Table {
+			t.Errorf("MyGo does not split %q into %d cells", line, len(want))
 		}
 	}
 	if _, rule := tableRow("| --- | :---: |"); !rule {

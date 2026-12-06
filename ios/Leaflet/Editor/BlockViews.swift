@@ -10,8 +10,8 @@ import WebKit
 
 @MainActor
 enum BlockLook {
-    static var palette = Palette.palettes["Blue"]!["light"]!
-    static var textSize: CGFloat = 17
+    static let defaultPalette = Palette.palettes["Blue"]!["light"]!
+    static let defaultTextSize: CGFloat = 17
 }
 
 struct PageLinks {
@@ -86,9 +86,10 @@ struct BlockCard: View {
     var edit: (@MainActor (DocNode) -> Void)?
     weak var editor: EditorController?
     var onHeight: (@MainActor (CGSize) -> Void)?
-    @MainActor static func page(for node: DocNode) -> String? {
+    @MainActor static func page(
+        for node: DocNode, palette: Palette = BlockLook.defaultPalette
+    ) -> String? {
         let d = node.data ?? [:]
-        let palette = BlockLook.palette
         switch node.type {
         case "diagram":
             return MobileDiagramPage(
@@ -105,14 +106,18 @@ struct BlockCard: View {
             for: height, compatibleWith: UITraitCollection.current)
     }
 
-    static func height(_ node: DocNode, width: CGFloat) -> CGFloat {
+    static func height(
+        _ node: DocNode, width: CGFloat, palette: Palette = BlockLook.defaultPalette,
+        textSize: CGFloat = BlockLook.defaultTextSize
+    ) -> CGFloat {
         switch node.type {
         case "divider": 24
         case "image": min(width * 0.6, 420)
         case "table":
             BlockHeights.of(node.id, width: width)
                 ?? CGFloat(max(TableGrid.rows(node).count, 1)) * scaled(40) + 2
-        case "math_equation": MathBlock.height(node, width: width)
+        case "math_equation":
+            MathBlock.height(node, width: width, palette: palette, textSize: textSize)
         case "diagram":
             max(BlockHeights.of(node.id, width: width) ?? min(max(width * 0.3, 160), 320), 44)
         case "video": BlockHeights.of(node.id, width: width) ?? min(width * 9 / 16, 420) + 44
@@ -134,7 +139,10 @@ struct BlockCard: View {
     /// reads them from the environment, which a hosting view does not
     /// pass on from the page.
     var body: some View {
-        block.environment(\.palette, BlockLook.palette)
+        let palette = editor?.style.palette ?? BlockLook.defaultPalette
+        let textSize = editor?.style.textSize ?? BlockLook.defaultTextSize
+        block.environment(\.palette, palette)
+            .environment(\.blockTextSize, textSize)
             // A link in a block, as in a table's cell or a card's sources,
             // opens as the page's own links do: another page's in the app.
             .environment(
@@ -238,11 +246,11 @@ struct LinkCardBlock: View {
 struct SubpageBlock: View {
     let node: DocNode
     let links: PageLinks?
+    @Environment(\.palette) private var palette
 
     private var pageID: String { node.data?["page_id"]?.string ?? "" }
 
     var body: some View {
-        let palette = BlockLook.palette
         let title = links?.title(pageID)
         Button {
             links?.open(pageID)
@@ -543,6 +551,7 @@ struct VideoBlock: View {
     @State private var width: CGFloat = 0
     @State private var made: Made?
     @ScaledMetric(relativeTo: .subheadline) private var control: CGFloat = 28
+    @Environment(\.palette) private var palette
 
     private var playback: VideoPlayback { VideoPlayback.shared }
     private var key: String { VideoPlayback.key(node.id, in: editor) }
@@ -620,7 +629,7 @@ struct VideoBlock: View {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(BlockLook.palette.text)
+                    .foregroundStyle(palette.text)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 menu(lines)
@@ -741,7 +750,6 @@ struct VideoBlock: View {
     }
 
     private func menu(_ lines: [Line]) -> some View {
-        let palette = BlockLook.palette
         let sections = Self.menuItems(node, lines, canEdit: canEdit, editor: editor)
         return Menu {
             ForEach(sections.indices, id: \.self) { i in
@@ -974,6 +982,8 @@ struct TableGrid: View {
     var edit: (@MainActor (DocNode) -> Void)?
     var onHeight: (@MainActor (CGSize) -> Void)?
     @State private var height: CGFloat = 0
+    @Environment(\.palette) private var palette
+    @Environment(\.blockTextSize) private var textSize
 
     /// A table's cells, row by row, each its text's delta with its marks.
     typealias Cells = [[[JSONValue]]]
@@ -1020,7 +1030,6 @@ struct TableGrid: View {
     private func grid(room: CGFloat) -> some View {
         let rows = Self.rows(node)
         let columns = rows.map(\.count).max() ?? 0
-        let palette = BlockLook.palette
         let rowHeight = BlockCard.scaled(40)
         let look = TableLook(node)
         return TableLayout(
@@ -1029,7 +1038,7 @@ struct TableGrid: View {
             ForEach(0..<rows.count * columns, id: \.self) { i in
                 let (r, c) = (i / columns, i % columns)
                 Text(c < rows[r].count ? MarkdownPreview.text(rows[r][c], palette: palette) : "")
-                    .font(Fonts.pageText(size: BlockLook.textSize * 0.88))
+                    .font(Fonts.pageText(size: textSize * 0.88))
                     .foregroundStyle(palette.text)
                     .tableCell(
                         look, row: r, column: c, of: columns, palette: palette,
@@ -1286,7 +1295,7 @@ final class WebBlockView: WKWebView, WKNavigationDelegate {
 
     static let noRTC = MobileNoRTCScript()
 
-    init(html: String, interactive: Bool) {
+    init(html: String, interactive: Bool, dark: Bool = false) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WebPage.store
         config.allowsInlineMediaPlayback = true
@@ -1316,7 +1325,6 @@ final class WebBlockView: WKWebView, WKNavigationDelegate {
         }
         navigationDelegate = self
         isUserInteractionEnabled = interactive
-        let dark = BlockLook.palette.isDark
         loadHTMLString(
             dark
                 ? html.replacingOccurrences(of: "<html>", with: "<html data-theme=\"dark\">")

@@ -373,7 +373,7 @@ func (x *Executor) mapFences(md string) (string, error) {
 // run may not load. A route it names that this run did not find stays an
 // id, which the chat shows as code.
 func (x *Executor) Answer(reply string) string {
-	return x.unloadedCards(doc.EditFences(reply, "map", x.answerFence))
+	return x.defangedLinks(x.unloadedCards(doc.EditFences(reply, "map", x.answerFence)))
 }
 
 // answerFence is the body of an answer's ```map fence as the answer keeps
@@ -411,6 +411,6 @@ func (x *Executor) streamedAnswer() func(text string) string {
 				return out
 			})
 		}
-		return x.unloadedCards(text)
+		return x.defangedLinks(x.unloadedCards(text))
 	}
 }

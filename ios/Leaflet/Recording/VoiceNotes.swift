@@ -47,9 +47,12 @@ enum VoiceNotes {
         let page: String
         do {
             page = try await client.recordNewPage(folderID: await folder(app, client))
-            guard try await started(page) else { return }
+            guard try await started(page) else {
+                throw Task.isCancelled ? CancellationError() : Failure(LI.voiceNoteNotStarted)
+            }
         } catch {
-            if (try? await client.recordingState())?.recording != true {
+            if (try? await client.recordingState())?.active != true {
+                await client.stopRecording()
                 RecordingActivity.shared.end()
             }
             throw error

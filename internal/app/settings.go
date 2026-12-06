@@ -376,7 +376,8 @@ func (a *App) accountSettings(c *ui.Context) {
 		settingRow(c, "email", title, desc, false, func() {
 			if a.session.SignedIn && project.Ref != "" {
 				if iconButton(c, "dashboard", "external-link", locales.SettingsOpenSupabase()).Clicked() {
-					_ = mygo.Shell.OpenExternal(dashboardURL(project.Ref))
+					u := dashboardURL(project.Ref)
+					go func() { _ = mygo.Shell.OpenExternal(u) }()
 				}
 			}
 			switch {
@@ -1213,8 +1214,15 @@ func (a *App) removeAlert(c *ui.Context) {
 	if !a.form.confirmRemove {
 		return
 	}
-	p, err := a.st.Provider(a.form.id)
-	if err != nil {
+	var p store.Provider
+	found := false
+	for _, cur := range a.providers {
+		if cur.ID == a.form.id {
+			p, found = cur, true
+			break
+		}
+	}
+	if !found {
 		a.form.confirmRemove = false
 		return
 	}
@@ -1308,7 +1316,8 @@ func (a *App) offlineSettings(c *ui.Context) {
 	card(c, "storage", func() {
 		settingRow(c, "where", locales.SettingsDataFolder(), locales.SettingsDataFolderDesc(), true, func() {
 			if button(c, "reveal", "folder-open", locales.SettingsShow()).Clicked() {
-				mygo.Shell.ShowItemInFolder(a.st.Dir)
+				dir := a.st.Dir
+				go func() { mygo.Shell.ShowItemInFolder(dir) }()
 			}
 		})
 		settingRow(c, "images", locales.SettingsImageCache(), locales.SettingsImageCacheDesc(), false, func() {

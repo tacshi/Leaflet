@@ -134,3 +134,17 @@ func TestAgentRowConnectedBeforeUse(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsQuoteEscapesTrailingBackslashAndQuotes(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\Notes`:       `C:\Notes`,
+		`C:\My Notes\`:   `"C:\My Notes\\"`,
+		`C:\My "Notes"\`: `"C:\My \"Notes\"\\"`,
+		`C:\a\"b`:        `"C:\a\\\"b"`,
+		``:               `""`,
+	} {
+		if got := windowsQuote(in); got != want {
+			t.Errorf("windowsQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

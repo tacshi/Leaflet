@@ -6,6 +6,7 @@ struct TableSheet: View {
     let save: BlockChange
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
+    @Environment(\.blockTextSize) private var textSize
     @State private var rows: [[String]] = []
     @FocusState private var focused: Cell?
     @State private var failure: String?
@@ -70,7 +71,7 @@ struct TableSheet: View {
         TextField("", text: cell(r, c))
             .accessibilityLabel(L.editorTableCell(row: r + 1, column: c + 1))
             .focused($focused, equals: Cell(row: r, col: c))
-            .font(Fonts.pageText(size: BlockLook.textSize * 0.88))
+            .font(Fonts.pageText(size: textSize * 0.88))
             .fontWeight(r == 0 ? .semibold : .regular)
             .foregroundStyle(palette.text)
             .multilineTextAlignment(look.textAlignment(c))

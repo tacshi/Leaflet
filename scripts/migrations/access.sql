@@ -2244,4 +2244,101 @@ begin
 end;
 $$;
 
+-- H3: Purging a shared root page cuts off editor access to binned subpages
+-- and live grandchildren under them, and blocks editor restore into owner root.
+do $$
+declare
+  v_top constant uuid := 'fd000000-0000-0000-0000-000000000001';
+  v_bin constant uuid := 'fd000000-0000-0000-0000-000000000002';
+  v_grand constant uuid := 'fd000000-0000-0000-0000-000000000003';
+  v_space uuid;
+  v_rows int;
+begin
+  perform pg_temp.act_as('a1000000-0000-0000-0000-000000000001');
+  select id into v_space from public.spaces where owner_id = auth.uid();
+  insert into public.pages (id, space_id, title) values (v_top, v_space, 'Shared Root');
+  insert into public.pages (id, space_id, parent_id, title) values (v_bin, v_space, v_top, 'Binned Child');
+  insert into public.pages (id, space_id, parent_id, title) values (v_grand, v_space, v_bin, 'Live Grandchild');
+  perform public.share_page(v_top, 'editor@example.com', 'editor');
+  perform public.share_page(v_top, 'invitee@example.com', 'viewer');
+  perform pg_temp.act_as('a2000000-0000-0000-0000-000000000002');
+  perform public.accept_page_invite(v_top);
+
+  perform pg_temp.act_as('a1000000-0000-0000-0000-000000000001');
+  update public.pages set deleted_at = now() where id in (v_top, v_bin);
+  update public.pages set purged_at = now() where id = v_top;
+
+  perform pg_temp.act_as('a2000000-0000-0000-0000-000000000002');
+  if pg_temp.seen(format('select 1 from public.pages where id in (%L, %L)', v_bin, v_grand)) <> 0 then
+    raise exception 'editor still sees binned child or live grandchild under purged shared root';
+  end if;
+  if public.can_read_page(v_bin) or public.can_read_page(v_grand) then
+    raise exception 'editor still has can_read_page on descendants of purged root';
+  end if;
+  update public.pages set deleted_at = null where id = v_bin;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'editor restored binned child under purged root into owner space';
+  end if;
+end;
+$$;
+
+-- M1 & M2: Owner cannot tamper with editor's binned (kept=true) file metadata,
+-- and pages_purged cleans pending page_permissions, soft-deleted collaborator
+-- storage objects, and page images while preserving collaborator file tombstone.
+do $$
+declare
+  v_page constant uuid := 'fd000000-0000-0000-0000-000000000010';
+  v_kept_file constant uuid := 'fd000000-0000-0000-0000-0000000000f1';
+  v_soft_file constant uuid := 'fd000000-0000-0000-0000-0000000000f2';
+  v_owner_space uuid;
+  v_editor_space uuid;
+  v_soft_path text;
+  v_img_path text;
+begin
+  perform pg_temp.act_as('a1000000-0000-0000-0000-000000000001');
+  select id into v_owner_space from public.spaces where owner_id = auth.uid();
+  insert into public.pages (id, space_id, title) values (v_page, v_owner_space, 'Shared Files');
+  perform public.share_page(v_page, 'editor@example.com', 'editor');
+  perform public.share_page(v_page, 'invitee@example.com', 'viewer');
+
+  perform pg_temp.act_as('a2000000-0000-0000-0000-000000000002');
+  perform public.accept_page_invite(v_page);
+  select id into v_editor_space from public.spaces where owner_id = auth.uid();
+  insert into public.files (id, space_id, page_id, name, storage_path, deleted_at, kept)
+  values (v_kept_file, v_editor_space, v_page, 'secret.txt', v_editor_space || '/' || v_kept_file || '/secret.txt', now(), true);
+  v_soft_path := v_editor_space || '/' || v_soft_file || '/gone.txt';
+  insert into public.files (id, space_id, page_id, name, storage_path)
+  values (v_soft_file, v_editor_space, v_page, 'gone.txt', v_soft_path);
+  insert into storage.objects (bucket_id, name, owner) values ('files', v_soft_path, auth.uid());
+  update public.files set deleted_at = now(), kept = false where id = v_soft_file;
+
+  perform pg_temp.act_as('a1000000-0000-0000-0000-000000000001');
+  perform pg_temp.refused(
+    format('update public.files set name = %L where id = %L', 'tampered.txt', v_kept_file),
+    'forbidden_file_change'
+  );
+  v_img_path := v_owner_space || '/' || v_page || '/pic.png';
+  insert into storage.objects (bucket_id, name, owner) values ('images', v_img_path, auth.uid());
+
+  update public.pages set deleted_at = now() where id = v_page;
+  update public.pages set purged_at = now() where id = v_page;
+
+  if not exists (select 1 from public.purged_objects where bucket_id = 'files' and name = v_soft_path) then
+    raise exception 'soft-deleted collaborator file object missing from purged_objects';
+  end if;
+  if not exists (select 1 from public.purged_objects where bucket_id = 'images' and name = v_img_path) then
+    raise exception 'purged page image missing from purged_objects';
+  end if;
+  if exists (select 1 from public.page_permissions where page_id = v_page and accepted_at is null) then
+    raise exception 'pending page_permissions remained after purge';
+  end if;
+
+  perform pg_temp.act_as('a2000000-0000-0000-0000-000000000002');
+  if not exists (select 1 from public.files where id = v_kept_file and page_id is null and deleted_at is not null) then
+    raise exception 'collaborator file tombstone was hard-deleted on page purge';
+  end if;
+end;
+$$;
+
 rollback;

@@ -20,8 +20,6 @@ final class EditorController: NSObject, UITextViewDelegate {
     var style: EditorStyle {
         didSet {
             if style.mathOpen != mathOpen { style.mathOpen = mathOpen }
-            BlockLook.palette = style.palette
-            BlockLook.textSize = style.textSize
             let restyled = oldValue.palette.key != style.palette.key
             let resized = oldValue.textSize != style.textSize
             if restyled || resized {
@@ -89,8 +87,6 @@ final class EditorController: NSObject, UITextViewDelegate {
     init(style: EditorStyle) {
         self.style = style
         blocksPalette = style.palette.key
-        BlockLook.palette = style.palette
-        BlockLook.textSize = style.textSize
         let view = EditorTextView()
         textView = view
         text = BlockText(view.textStorage)
@@ -157,11 +153,13 @@ final class EditorController: NSObject, UITextViewDelegate {
 
     @discardableResult
     func update(
-        _ content: DocContent, tinted: Set<String>, byAgent: Bool = false, notesOf: String? = nil
+        _ content: DocContent, tinted: Set<String>, byAgent: Bool = false, notesOf: String? = nil,
+        onApplied: (() -> Void)? = nil
     )
         -> Bool
     {
-        session.update(content, tinted: tinted, byAgent: byAgent, notesOf: notesOf)
+        session.update(
+            content, tinted: tinted, byAgent: byAgent, notesOf: notesOf, onApplied: onApplied)
     }
 
     func tint(_ ids: Set<String>) { session.tint(ids) }

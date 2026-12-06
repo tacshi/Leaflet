@@ -25,8 +25,19 @@ public enum Transcription {
         return try await withTaskCancellationHandler {
             do {
                 try await analyzer.start(inputSequence: buffers)
-                for await pcm in audio {
-                    if let buffer = buffer(pcm, from: from, with: converter, to: format) {
+                var leftover = Data()
+                for await chunk in audio {
+                    var pcm = chunk
+                    if !leftover.isEmpty {
+                        pcm = leftover + chunk
+                        leftover.removeAll(keepingCapacity: true)
+                    }
+                    if pcm.count % 2 == 1 {
+                        leftover = Data([pcm.removeLast()])
+                    }
+                    if !pcm.isEmpty,
+                        let buffer = buffer(pcm, from: from, with: converter, to: format)
+                    {
                         analyze.yield(AnalyzerInput(buffer: buffer))
                     }
                 }
@@ -79,7 +90,11 @@ public enum Transcription {
         let transcriber = SpeechTranscriber(
             locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults],
             attributeOptions: [.audioTimeRange])
-        if !(await AssetInventory.reservedLocales).contains(locale) {
+        let reserved = await AssetInventory.reservedLocales
+        if !reserved.contains(locale) {
+            if reserved.count >= AssetInventory.maximumReservedLocales, let oldest = reserved.first {
+                await AssetInventory.release(reservedLocale: oldest)
+            }
             _ = try? await AssetInventory.reserve(locale: locale)
         }
         if let request = try await AssetInventory.assetInstallationRequest(

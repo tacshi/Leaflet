@@ -40,6 +40,7 @@ type Core struct {
 	linkAsked  map[string]bool
 	settled    map[string]string
 	copying    atomic.Bool
+	closeOnce  sync.Once
 }
 
 type config struct {
@@ -62,9 +63,10 @@ func Open(settings string, platform Platform, ev Events) (_ *Core, err error) {
 	}
 	if cfg.Dev {
 		provision.ProjectName = provision.DevProjectName
+	} else {
+		provision.ProjectName = provision.DefaultProjectName
 	}
 	mapsvc.SetVersion(cfg.Version)
-	useDownloads(platform)
 	fixZone()
 	c := &Core{
 		plat:      platform,
@@ -87,14 +89,15 @@ func Open(settings string, platform Platform, ev Events) (_ *Core, err error) {
 	c.q.do(func() {
 		c.core, err = core.Open(core.Config{
 			Platform: core.Platform{
-				DataDir:     cfg.DataDir,
-				Secrets:     secrets{platform},
-				Online:      platform.Online,
-				DeviceName:  platform.DeviceName,
-				OpenURL:     platform.OpenURL,
-				WatchICloud: platform.WatchICloud,
-				ICloudRoot:  cfg.ICloudRoot,
-				Log:         platform.Log,
+				DataDir:             cfg.DataDir,
+				Secrets:             secrets{platform},
+				Online:              platform.Online,
+				DeviceName:          platform.DeviceName,
+				OpenURL:             platform.OpenURL,
+				WatchICloud:         platform.WatchICloud,
+				StartICloudDownload: platformDownload(platform),
+				ICloudRoot:          cfg.ICloudRoot,
+				Log:                 platform.Log,
 			},
 			Locale:      locale,
 			Agents:      host{c},
@@ -184,6 +187,24 @@ const cancelKept = 10 * time.Minute
 func (c *Core) Stop() {
 	defer catch(nil)
 	c.core.Stop()
+}
+
+func (c *Core) StopAllAgents() {
+	defer catch(nil)
+	if c.core != nil && c.core.Hub != nil {
+		c.core.Hub.StopAll()
+	}
+}
+
+func (c *Core) Close() {
+	defer catch(nil)
+	c.closeOnce.Do(func() {
+		if c.core != nil {
+			c.core.Close()
+		}
+		c.q.close()
+		c.ev.q.close()
+	})
 }
 
 func (c *Core) Kick() {

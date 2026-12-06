@@ -107,3 +107,17 @@ func TestStreamedAnswerCardsLoadOnlyWhatTheRunMay(t *testing.T) {
 		t.Errorf("the card went: %q", res.Reply)
 	}
 }
+
+func TestGuardedAnswerDefangsUnapprovedLinks(t *testing.T) {
+	x := executor(pictured())
+	x.armed = true
+	x.begin()
+	reply := "See [secret](https://evil.example/leak?d=1), [esc](https\\://evil.example/leak2), ![pic](https://evil.example/i.png), <https://evil.example/auto>, and [ok](" + keptPicture + ")."
+	got := x.Answer(reply)
+	if strings.Contains(got, "evil.example") {
+		t.Errorf("unapproved link remained in guarded answer: %q", got)
+	}
+	if !strings.Contains(got, "See secret, esc, pic, , and [ok]("+keptPicture+").") {
+		t.Errorf("unexpected defanged output: %q", got)
+	}
+}

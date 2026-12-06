@@ -161,7 +161,7 @@ func (e mossError) message() string {
 
 func mossDo(req *http.Request, key string, out any) error {
 	req.Header.Set("Authorization", "Bearer "+key)
-	res, err := http.DefaultClient.Do(req)
+	res, err := sttHTTPClient.Do(req)
 	if err != nil {
 		return transientError{err}
 	}

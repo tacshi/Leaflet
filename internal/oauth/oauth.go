@@ -75,7 +75,7 @@ func ListenFor(name string, port int, anyPort bool, state, verifier string) (*Lo
 		default:
 		}
 	}
-	l.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	l.srv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Path != "/auth/callback" || r.Host != host {
 			http.NotFound(w, r)
 			return

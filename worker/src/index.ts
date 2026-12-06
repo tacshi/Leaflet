@@ -45,8 +45,54 @@ const PAGE = `<!doctype html>
 </body>
 </html>`;
 
+const MAX_TOKEN_BODY = 16 * 1024;
+
 function refuse(status: number, error: string, description: string): Response {
-  return Response.json({ error, error_description: description }, { status });
+  return Response.json({ error, error_description: description }, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+async function readBodyCapped(request: Request, maxBytes: number): Promise<string | null> {
+  const len = request.headers.get("content-length");
+  if (len !== null && Number(len) > maxBytes) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+export function rateLimitKey(raw: string): string {
+  const ip = raw.trim().toLowerCase();
+  if (!ip.includes(":")) return ip;
+  const clean = ip.split("%", 1)[0];
+  const parts = clean.split("::");
+  if (parts.length > 2) return ip;
+  const left = parts[0] ? parts[0].split(":") : [];
+  const right = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0 || (parts.length === 1 && missing !== 0)) return ip;
+  const groups = [...left, ...Array<string>(missing).fill("0"), ...right];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return ip;
+  return groups.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
 }
 
 // The media type of a Content-Type header, without its parameters, in lower
@@ -59,7 +105,11 @@ async function token(request: Request, env: Env): Promise<Response> {
   if (mediaType(request.headers.get("content-type")) !== "application/x-www-form-urlencoded") {
     return refuse(415, "invalid_request", "Send the form url-encoded.");
   }
-  const form = new URLSearchParams(await request.text());
+  const rawBody = await readBodyCapped(request, MAX_TOKEN_BODY);
+  if (rawBody === null) {
+    return refuse(413, "invalid_request", "Request body too large.");
+  }
+  const form = new URLSearchParams(rawBody);
   if (form.get("client_id") !== env.CLIENT_ID) {
     return refuse(401, "invalid_client", "This proxy serves Leaflet only.");
   }
@@ -91,7 +141,7 @@ async function token(request: Request, env: Env): Promise<Response> {
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         "Accept": "application/json",
-        "Authorization": "Basic " + btoa(`${env.CLIENT_ID}:${env.CLIENT_SECRET}`),
+        "Authorization": "Basic " + btoa(`${encodeURIComponent(env.CLIENT_ID)}:${encodeURIComponent(env.CLIENT_SECRET)}`),
       },
       body: out,
       signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
@@ -126,7 +176,7 @@ export default {
     }
     if (pathname === "/token" && request.method === "POST") {
       if (!env.CLIENT_SECRET) return refuse(500, "server_error", "The proxy has no client secret.");
-      const caller = request.headers.get("CF-Connecting-IP") ?? "";
+      const caller = rateLimitKey(request.headers.get("CF-Connecting-IP") ?? "");
       if (env.TOKEN_LIMIT && !(await env.TOKEN_LIMIT.limit({ key: caller })).success) {
         return refuse(429, "slow_down", "Too many sign-ins from here. Try again in a minute.");
       }

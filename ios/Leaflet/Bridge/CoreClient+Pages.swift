@@ -199,23 +199,43 @@ actor Downloads {
 
     private let most: Int
     private var running = 0
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
 
     init(most: Int) { self.most = most }
 
+    private func cancelWaiter(_ id: UUID) {
+        guard let idx = waiting.firstIndex(where: { $0.id == id }) else { return }
+        let entry = waiting.remove(at: idx)
+        entry.continuation.resume(throwing: CancellationError())
+    }
+
+    private func release() {
+        if waiting.isEmpty {
+            running -= 1
+        } else {
+            waiting.removeFirst().continuation.resume()
+        }
+    }
+
     func run<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
         if running < most {
             running += 1
         } else {
-            await withCheckedContinuation { waiting.append($0) }
-        }
-        defer {
-            if waiting.isEmpty {
-                running -= 1
-            } else {
-                waiting.removeFirst().resume()
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { cont in
+                    if Task.isCancelled {
+                        cont.resume(throwing: CancellationError())
+                    } else {
+                        waiting.append((id, cont))
+                    }
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter(id) }
             }
         }
+        defer { release() }
         try Task.checkCancellation()
         return try await body()
     }

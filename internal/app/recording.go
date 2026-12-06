@@ -270,16 +270,31 @@ func (a *App) recordingView(id string) recView {
 	if v, ok := a.recs[id]; ok {
 		return v
 	}
-	rec, err := a.st.Recording(id)
-	v := recView{rec: rec, err: err}
-	if err == nil {
-		v.lines = recording.Tidy(rec.Transcript)
+	if a.recsLoading == nil {
+		a.recsLoading = map[string]bool{}
 	}
-	if a.recs == nil {
-		a.recs = map[string]recView{}
+	if !a.recsLoading[id] {
+		a.recsLoading[id] = true
+		st := a.st
+		var v recView
+		a.offMain(func() {
+			rec, err := st.Recording(id)
+			v = recView{rec: rec, err: err}
+			if err == nil {
+				v.lines = recording.Tidy(rec.Transcript)
+			}
+		}, func() {
+			delete(a.recsLoading, id)
+			if a.recs == nil {
+				a.recs = map[string]recView{}
+			}
+			a.recs[id] = v
+		})
+		if cached, ok := a.recs[id]; ok {
+			return cached
+		}
 	}
-	a.recs[id] = v
-	return v
+	return recView{}
 }
 
 func (a *App) recordingBlock(c *ui.Context, n *doc.Node) {

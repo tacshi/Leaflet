@@ -169,7 +169,7 @@ func TestLeadSrcdocsLeadsFramesWrittenInThePage(t *testing.T) {
 }
 
 func TestNoRTCNestedLeadsFramesTheEmbedMakes(t *testing.T) {
-	for _, want := range []string{NoRTC, `createPolicy("default"`, "srcdoc", `"defaultPolicy"`, "XSLTProcessor"} {
+	for _, want := range []string{NoRTC, `createPolicy("default"`, "srcdoc", `"defaultPolicy"`, "XSLTProcessor", `"document write"`, `"appendChild"`, "guardFrames"} {
 		if !strings.Contains(NoRTCNested, want) {
 			t.Errorf("NoRTCNested lacks %s", want)
 		}
@@ -179,6 +179,48 @@ func TestNoRTCNestedLeadsFramesTheEmbedMakes(t *testing.T) {
 	}
 	if !strings.Contains(NestedCSP, "require-trusted-types-for 'script'") || !strings.Contains(NestedCSP, "trusted-types default") || strings.Contains(NestedCSP, "allow-duplicates") {
 		t.Errorf("NestedCSP lets HTML past the default policy: %s", NestedCSP)
+	}
+}
+
+func TestLeadWithHandlesQuotedDoctype(t *testing.T) {
+	evil := `<!DOCTYPE html SYSTEM '><img/>'><script>new RTCPeerConnection()</script>`
+	got := EmbedFrame(evil, "light", false)
+	root, err := xhtml.Parse(strings.NewReader(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawMeta, sawNoRTC bool
+	var walk func(*xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode && n.Data == "meta" {
+			for _, a := range n.Attr {
+				if a.Key == "http-equiv" && strings.EqualFold(a.Val, "Content-Security-Policy") {
+					sawMeta = true
+				}
+			}
+		}
+		if n.Type == xhtml.ElementNode && n.Data == "script" && n.FirstChild != nil {
+			if strings.Contains(n.FirstChild.Data, "RTCPeerConnection") && !sawNoRTC {
+				if strings.Contains(n.FirstChild.Data, "guardFrames") {
+					sawNoRTC = true
+				} else {
+					t.Fatalf("attacker script ran before NoRTC: %s", n.FirstChild.Data)
+				}
+			}
+		}
+		for c := range n.ChildNodes() {
+			walk(c)
+		}
+	}
+	walk(root)
+	if !sawMeta || !sawNoRTC {
+		t.Fatalf("quoted doctype swallowed head: meta=%v noRTC=%v\n%s", sawMeta, sawNoRTC, got)
+	}
+	// Unterminated quoted doctype drops trailing payload rather than swallowing head.
+	unterm := `<!DOCTYPE html SYSTEM '><script>evil()</script>`
+	gotUnterm := LeadWith("<script>guard()</script>", unterm)
+	if strings.Contains(gotUnterm, "evil()") || !strings.Contains(gotUnterm, "<script>guard()</script>") {
+		t.Errorf("unterminated doctype: %q", gotUnterm)
 	}
 }
 

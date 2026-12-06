@@ -2,6 +2,4 @@
 
 package mobile
 
-import "leaflet/internal/icloud"
-
-func useDownloads(p Platform) { icloud.StartDownload = p.StartDownload }
+func platformDownload(p Platform) func(string) error { return p.StartDownload }

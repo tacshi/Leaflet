@@ -237,6 +237,7 @@ func TestPubCommentBodyHasNoColors(t *testing.T) {
 
 func TestPubComments(t *testing.T) {
 	a, p, h, pg := pubTest(t)
+	p.host = "quiet-river.trycloudflare.com"
 	const origin = "https://quiet-river.trycloudflare.com"
 	internal, err := a.st.AddComment(pg.ID, "p1", "Private note", "", "", "", "")
 	if err != nil {
@@ -1060,5 +1061,98 @@ func TestShareDialogNamesTheLinkInLeaflet(t *testing.T) {
 	}
 	if !tt.HasText("Leaflet link copied") {
 		t.Errorf("no toast in %v", tt.Texts())
+	}
+}
+
+func TestPubSVGServedSandboxedAndQuotedDoctypeEmbedGuarded(t *testing.T) {
+	st, err := store.OpenMemory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := st.LoadSession(nil); err != nil {
+		t.Fatal(err)
+	}
+	svgPath := filepath.Join(st.Dir, "files", "pic.svg")
+	if err := os.MkdirAll(filepath.Dir(svgPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(svgPath, []byte(`<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	img := &doc.Node{ID: "i1", Type: "image", Data: map[string]any{"url": "file://" + svgPath, "alt": "pic"}}
+	embed := &doc.Node{ID: "e1", Type: "embed", Data: map[string]any{
+		"title": "Doctype",
+		"html":  `<!DOCTYPE html SYSTEM '><img/>'><script>new RTCPeerConnection()</script>`,
+	}}
+	pg, err := st.CreatePage(store.NewPageOptions{Title: "SVG", Content: doc.FromBlocks([]*doc.Node{img, embed})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutFile(store.File{ID: "pic", PageID: pg.ID, Name: "pic.svg", LocalPath: svgPath, MimeType: "image/svg+xml"}); err != nil {
+		t.Fatal(err)
+	}
+	be := remote.New(remote.Config(), st)
+	a := &App{st: st, backend: be, sync: syncsvc.New(st, be), session: st.Session()}
+	a.reloadAll()
+	p := &pubLink{page: pg.ID, token: "tok", state: "live", comments: true, threads: map[string]bool{}, posts: map[string][]time.Time{}}
+	a.setPub(p)
+	p.render(a.pubJob(p))
+	h := a.pubHandler(p)
+
+	w := get(h, "/tok/f/1.svg")
+	if w.Code != http.StatusOK {
+		t.Fatalf("svg: %d", w.Code)
+	}
+	const wantFileCSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+	if got := w.Header().Get("Content-Security-Policy"); got != wantFileCSP {
+		t.Errorf("svg CSP = %q, want %q", got, wantFileCSP)
+	}
+
+	ew := get(h, "/tok/e/e1")
+	if ew.Code != http.StatusOK {
+		t.Fatalf("embed: %d", ew.Code)
+	}
+	body := ew.Body.String()
+	if !strings.HasPrefix(body, "<!doctype html><meta charset") {
+		t.Errorf("quoted doctype not canonicalized: %.80q", body)
+	}
+	if strings.Index(body, rendered.EmbedNoRTCNested) < 0 || strings.Index(body, rendered.EmbedNoRTCNested) > strings.Index(body, "new RTCPeerConnection") {
+		t.Errorf("NoRTCNested did not precede attacker script: %s", body)
+	}
+}
+
+func TestPubCommentOriginSchemeAndLoopbackClientIP(t *testing.T) {
+	_, p, h, _ := pubTest(t)
+	p.host = "quiet-river.trycloudflare.com"
+	// Plain HTTP origin for the tunnel host must be rejected.
+	if w := postComment(h, "http://quiet-river.trycloudflare.com", `{"block":"p1","name":"Ann","body":"hi"}`); w.Code != http.StatusForbidden {
+		t.Errorf("http origin for tunnel host: %d, want 403", w.Code)
+	}
+	// When no tunnel host is set, spoofed Cf-Connecting-Ip must be ignored for rate limiting.
+	p.host = ""
+	for i := range pubPostsPerMinute {
+		r := httptest.NewRequest(http.MethodPost, "/tok/comments", strings.NewReader(`{"block":"p1","name":"Ann","body":"msg"}`))
+		r.Host = "127.0.0.1:50331"
+		r.RemoteAddr = "127.0.0.1:44444"
+		r.Header.Set("Origin", "http://127.0.0.1:50331")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Cf-Connecting-Ip", "203.0.113."+string(rune('1'+i)))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("post %d: %d", i, w.Code)
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/tok/comments", strings.NewReader(`{"block":"p1","name":"Ann","body":"over"}`))
+	r.Host = "127.0.0.1:50331"
+	r.RemoteAddr = "127.0.0.1:44444"
+	r.Header.Set("Origin", "http://127.0.0.1:50331")
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Cf-Connecting-Ip", "203.0.113.99")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusTooManyRequests {
+		t.Errorf("spoofed Cf-Connecting-Ip bypassed rate limit when tunnel inactive: %d", w.Code)
 	}
 }

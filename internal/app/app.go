@@ -66,37 +66,39 @@ type App struct {
 	session       store.Session
 	online        bool
 
-	pages         []store.Page
-	templates     []store.Page
-	templateHints map[string]templateHint // by template ID
-	goneStarters  map[string]bool
-	todos         []store.PageTodo
-	todosStale    bool
-	dayCache      todoDayCache
-	todoState     ui.ListState
-	todoRow       int
-	todoIn        treeInput
-	folders       []store.Folder
-	files         []store.File
-	providers     []store.Provider
-	lib           *library.Tree
-	libFrom       arrangedFrom
-	pageIndex     map[string]*store.Page
-	pageIndexFrom listsFrom
-	fileIndex     map[string]int
-	fileIndexFrom listsFrom
-	present       map[string]presence
-	mentions      mentionMenu
-	editable      map[string]bool // whether each page can be edited, as last read; main thread only
-	recs          map[string]recView
-	recOpen       map[string]bool
-	pending       int
-	conflicts     []store.ConflictRow
-	syncing       bool
-	syncError     string
-	syncErr       error
-	icloudStop    context.CancelFunc
-	icloudBusy    bool
+	pages                []store.Page
+	templates            []store.Page
+	templateHints        map[string]templateHint // by template ID
+	goneStarters         map[string]bool
+	todos                []store.PageTodo
+	todosStale           bool
+	dayCache             todoDayCache
+	todoState            ui.ListState
+	todoRow              int
+	todoIn               treeInput
+	folders              []store.Folder
+	files                []store.File
+	providers            []store.Provider
+	lib                  *library.Tree
+	libFrom              arrangedFrom
+	pageIndex            map[string]*store.Page
+	pageIndexFrom        listsFrom
+	fileIndex            map[string]int
+	fileIndexFrom        listsFrom
+	present              map[string]presence
+	mentions             mentionMenu
+	editable             map[string]bool // whether each page can be edited, as last read; main thread only
+	recs                 map[string]recView
+	recsLoading          map[string]bool
+	recOpen              map[string]bool
+	templateHintsLoading map[string]string
+	pending              int
+	conflicts            []store.ConflictRow
+	syncing              bool
+	syncError            string
+	syncErr              error
+	icloudStop           context.CancelFunc
+	icloudBusy           bool
 
 	route    Route
 	router   *ui.Router
@@ -337,7 +339,7 @@ func (a *App) start() error {
 		Platform: core.Platform{
 			DataDir:     DataDir(),
 			Online:      func() bool { return mygo.Network.Status().Online },
-			OpenURL:     func(u string) { _ = mygo.Shell.OpenExternal(u) },
+			OpenURL:     func(u string) { go func() { _ = mygo.Shell.OpenExternal(u) }() },
 			WatchICloud: a.watchICloud,
 			Watched:     a.watched,
 		},
@@ -369,6 +371,7 @@ func (a *App) start() error {
 	a.applyTheme()
 	a.session = st.Session()
 	a.images = newImageCache(st.Dir)
+	a.loadSpeechKeys()
 	a.md.OnLink = func(url string) {
 		if id, ok := doc.PageLinkID(url); ok {
 			at, moment := doc.LinkMoment(url)
@@ -382,7 +385,8 @@ func (a *App) start() error {
 				a.openLink(id, doc.LinkBlock(url), at)
 			})
 		} else if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "mailto:") {
-			_ = mygo.Shell.OpenExternal(url)
+			u := url
+			go func() { _ = mygo.Shell.OpenExternal(u) }()
 		}
 	}
 	for _, o := range []*markdown.Options{&a.inlineMD, &a.commentMD, &a.cellMD, &a.pageMD} {
@@ -721,8 +725,12 @@ func (a *App) reload(ch store.Change) {
 	}
 	if all || ch.Table == "recordings" {
 		a.recs = nil
+		a.recsLoading = nil
 	}
 	if all || ch.Table == "pages" || ch.Table == "page_contents" {
+		if a.watch.shown && (all || ch.Table == "pages") {
+			a.redrawWatch()
+		}
 		reread(&a.pages, a.st.Pages)
 		reread(&a.templates, a.st.Templates)
 		a.dropTemplateHints()

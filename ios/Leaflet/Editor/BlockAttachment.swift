@@ -3,6 +3,8 @@ import UIKit
 
 final class BlockAttachment: NSTextAttachment, @unchecked Sendable {
     let node: DocNode
+    var palette: Palette = BlockLook.defaultPalette
+    var textSize: CGFloat = BlockLook.defaultTextSize
 
     init(node: DocNode) {
         self.node = node
@@ -46,7 +48,11 @@ final class BlockAttachment: NSTextAttachment, @unchecked Sendable {
     ) -> CGRect {
         let width = max(proposedLineFragment.width - 4, 100)
         let node = node
-        let height = MainActor.assumeIsolated { BlockCard.height(node, width: width) }
+        let palette = palette
+        let textSize = textSize
+        let height = MainActor.assumeIsolated {
+            BlockCard.height(node, width: width, palette: palette, textSize: textSize)
+        }
         return CGRect(x: 0, y: 0, width: width, height: height)
     }
 
@@ -149,8 +155,9 @@ final class BlockViews {
             }
         }
         drop(id)
-        if let page = BlockCard.page(for: node) {
-            let web = WebBlockView(html: page, interactive: node.type == "embed")
+        let pal = (textView as? EditorTextView)?.controller?.style.palette ?? BlockLook.defaultPalette
+        if let page = BlockCard.page(for: node, palette: pal) {
+            let web = WebBlockView(html: page, interactive: node.type == "embed", dark: pal.isDark)
             web.clipsToBounds = true
             web.onHeight = { [weak textView] size in
                 guard BlockHeights.set(node.id, size), let tv = textView as? EditorTextView

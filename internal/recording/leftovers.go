@@ -71,7 +71,7 @@ func removeAt(provider, key, path string) (again bool) {
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
-	res, err := http.DefaultClient.Do(req)
+	res, err := sttHTTPClient.Do(req)
 	if err != nil {
 		return true
 	}

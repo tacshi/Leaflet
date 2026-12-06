@@ -126,13 +126,23 @@ struct PageEditorView<Header: View, Footer: View>: UIViewRepresentable {
                 } else if controller.hasPendingEdit, !controller.composing, !model.readOnly {
                     controller.send()
                 } else {
+                    let external = model.external
+                    let rev = model.rev
+                    let newTinted = model.tinted
                     if controller.update(
-                        content, tinted: model.tinted, byAgent: model.byAgent,
-                        notesOf: model.notesOf)
+                        content, tinted: newTinted, byAgent: model.byAgent,
+                        notesOf: model.notesOf,
+                        onApplied: { [weak self] in
+                            model.showed(rev)
+                            self?.loaded = external
+                            self?.tinted = newTinted
+                        })
                     {
-                        model.showed(model.rev)
+                        model.showed(rev)
+                        loaded = external
+                        tinted = newTinted
                     }
-                    tinted = model.tinted
+                    return
                 }
                 loaded = model.external
             }

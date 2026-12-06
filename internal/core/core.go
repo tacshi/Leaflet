@@ -24,15 +24,16 @@ import (
 )
 
 type Platform struct {
-	DataDir     string
-	Secrets     keychain.Store
-	Online      func() bool
-	DeviceName  func() string
-	OpenURL     func(url string)
-	WatchICloud func(on bool)
-	Watched     func(pageID string) bool
-	ICloudRoot  string
-	Log         func(line string)
+	DataDir             string
+	Secrets             keychain.Store
+	Online              func() bool
+	DeviceName          func() string
+	OpenURL             func(url string)
+	WatchICloud         func(on bool)
+	Watched             func(pageID string) bool
+	StartICloudDownload func(path string) error
+	ICloudRoot          string
+	Log                 func(line string)
 }
 
 type Config struct {
@@ -110,7 +111,7 @@ func Open(cfg Config) (*Core, error) {
 	c.Sync.Offline = func() bool { return st.Settings().WorkOffline }
 	c.Sync.KeepAudio = func() string { return st.Settings().KeepAudioOnDevice }
 	c.Rec.Blobs = c.Sync
-	c.startICloud(cfg.ICloudRoot)
+	c.startICloud(cfg.ICloudRoot, cfg.StartICloudDownload)
 	c.Rec.RecoverInterrupted()
 	guard.Go(c.Rec.SweepAudio)
 	guard.Go(func() { export.Sweep(st.Dir) })
@@ -145,11 +146,22 @@ func (c *Core) Stop() {
 	c.Sync.Stop()
 }
 
-func (c *Core) startICloud(root string) {
+// Close stops sync, cancels running agents, and closes the SQLite store.
+func (c *Core) Close() {
+	c.Stop()
+	if c.Hub != nil {
+		c.Hub.Forget()
+	}
+	if c.Store != nil {
+		_ = c.Store.Close()
+	}
+}
+
+func (c *Core) startICloud(root string, startDownload func(string) error) {
 	if root == "" {
 		root = icloud.Root()
 	}
-	c.Sync.ICloud = icloud.Folder{Root: root, Temp: filepath.Join(c.Store.Dir, "tmp")}
+	c.Sync.ICloud = icloud.Folder{Root: root, Temp: filepath.Join(c.Store.Dir, "tmp"), StartDownload: startDownload}
 	s := c.Store.Settings()
 	if c.Store.Session().SignedIn && s.ICloudSync {
 		s.ICloudSync = false

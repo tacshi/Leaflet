@@ -74,9 +74,9 @@ func TestYankPutsBackTextAsItWas(t *testing.T) {
 	e, _, _ := setup(t)
 	nodes := page(e, "x")
 	e.PlaceCaret(nodes[0].ID, -1)
-	killed = "# not a heading\n- nor a list /menu"
+	e.killed = "# not a heading\n- nor a list /menu"
 	e.emacsKey(ui.KeyY, false)
-	if got := texts(e); !slices.Equal(got, []string{"paragraph:x" + killed}) || e.Trigger() != nil {
+	if got := texts(e); !slices.Equal(got, []string{"paragraph:x" + e.killed}) || e.Trigger() != nil {
 		t.Fatalf("yanked %v, menu %v", got, e.Trigger())
 	}
 	e.Undo()

@@ -459,13 +459,14 @@ var functionsHashes = map[int]string{
 	19: "8e0fc74e251d22b92a210ce1e93e4012985fd24ab850ca4c1810d6e0d679f8c4",
 	20: "8e0fc74e251d22b92a210ce1e93e4012985fd24ab850ca4c1810d6e0d679f8c4",
 	21: "1bb7d5d5f130aeb212d3c77d37786f5f92f08ed529af7179ad54f926d8c34d6d",
+	22: "c47d3799f8b48cd5b7f7cb83c8172d331a4e8b92c2969cf78486a0a698c3a816",
 }
 
 func TestFunctionsImportExactVersions(t *testing.T) {
 	spec := regexp.MustCompile(`"((?:jsr|npm):@?[^"@]+@[^"]*)"`)
 	exact := regexp.MustCompile(`@\d+\.\d+\.\d+$`)
 	err := fs.WalkDir(supabase.Backend, "functions", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasSuffix(path, "_test.ts") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, "_test.ts") {
 			return err
 		}
 		src, err := fs.ReadFile(supabase.Backend, path)

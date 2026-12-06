@@ -389,30 +389,95 @@ func VideoPause(v doc.Video) string {
 		strconv.Quote(v.Provider) + ");\n})()"
 }
 
-const EmbedCSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; webrtc 'block'"
+const EmbedCSP = "default-src 'none'; object-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; webrtc 'block'"
 
 const NoRTC = `(function () {
+  var getOwn = Object.getOwnPropertyDescriptor, defProp = Object.defineProperty;
+  var fnCall = Function.prototype.call.bind(Function.prototype.call);
+  var fnApply = Function.prototype.call.bind(Function.prototype.apply);
+  var rtcKeys = ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCDataChannel",
+    "RTCSessionDescription", "RTCIceCandidate", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver",
+    "RTCDtlsTransport", "RTCIceTransport", "RTCSctpTransport", "RTCCertificate"];
+  var frameTypes = ["HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement"];
+  var frameProps = ["contentWindow", "contentDocument"];
+  var nodeMethods = ["appendChild", "insertBefore", "replaceChild"];
+  var elemMethods = ["append", "prepend", "before", "after", "replaceWith", "insertAdjacentElement", "insertAdjacentHTML", "setHTMLUnsafe"];
+  var elemSetters = ["innerHTML", "outerHTML"];
+  var shadowMethods = ["append", "prepend", "setHTMLUnsafe"];
+  var docMethods = ["append", "prepend", "write", "writeln"];
+  var charMethods = ["before", "after", "replaceWith"];
+  function guardFrames(w) {
+    try {
+      for (var i = 0; i < w.length; i++) {
+        try { if (w[i]) guard(w[i]); } catch (e) {}
+      }
+    } catch (e) {}
+  }
   function guard(w) {
-    ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCDataChannel",
-     "RTCSessionDescription", "RTCIceCandidate", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver",
-     "RTCDtlsTransport", "RTCIceTransport", "RTCSctpTransport", "RTCCertificate"].forEach(function (k) {
-      try { Object.defineProperty(w, k, {value: undefined, writable: false, configurable: false}); } catch (e) {}
-    });
-    ["HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement"].forEach(function (t) {
+    try {
+      var cur = getOwn(w, "RTCPeerConnection");
+      if (cur && !cur.configurable && cur.value === undefined) {
+        guardFrames(w);
+        return;
+      }
+    } catch (e) { return; }
+    for (var i = 0; i < rtcKeys.length; i++) {
+      try { defProp(w, rtcKeys[i], {value: undefined, writable: false, configurable: false}); } catch (e) {}
+    }
+    for (var i = 0; i < frameTypes.length; i++) {
       var proto;
-      try { proto = w[t] && w[t].prototype; } catch (e) { return; }
+      try { proto = w[frameTypes[i]] && w[frameTypes[i]].prototype; } catch (e) { continue; }
+      if (!proto) continue;
+      for (var j = 0; j < frameProps.length; j++) {
+        (function (p) {
+          var d = getOwn(proto, p);
+          if (!d || !d.get || !d.configurable) return;
+          var get = d.get;
+          defProp(proto, p, {configurable: false, enumerable: d.enumerable, get: function () {
+            var v = fnCall(get, this);
+            try { var f = p === "contentWindow" ? v : v && v.defaultView; if (f) guard(f); } catch (e) {}
+            return v;
+          }});
+        })(frameProps[j]);
+      }
+    }
+    function wrapMethod(proto, name) {
       if (!proto) return;
-      ["contentWindow", "contentDocument"].forEach(function (p) {
-        var d = Object.getOwnPropertyDescriptor(proto, p);
-        if (!d || !d.get || !d.configurable) return;
-        var get = d.get;
-        Object.defineProperty(proto, p, {configurable: false, enumerable: d.enumerable, get: function () {
-          var v = get.call(this);
-          try { var f = p === "contentWindow" ? v : v && v.defaultView; if (f) guard(f); } catch (e) {}
-          return v;
-        }});
-      });
-    });
+      var d = getOwn(proto, name);
+      if (!d || typeof d.value !== "function" || !d.configurable) return;
+      var fn = d.value;
+      defProp(proto, name, {configurable: false, writable: false, enumerable: d.enumerable, value: function () {
+        var r = fnApply(fn, this, arguments);
+        guardFrames(w);
+        return r;
+      }});
+    }
+    function wrapSetter(proto, name) {
+      if (!proto) return;
+      var d = getOwn(proto, name);
+      if (!d || !d.set || !d.configurable) return;
+      var set = d.set;
+      defProp(proto, name, {configurable: false, enumerable: d.enumerable, get: d.get, set: function (v) {
+        var r = fnCall(set, this, v);
+        guardFrames(w);
+        return r;
+      }});
+    }
+    try {
+      var np = w.Node && w.Node.prototype;
+      for (var i = 0; i < nodeMethods.length; i++) wrapMethod(np, nodeMethods[i]);
+      var ep = w.Element && w.Element.prototype;
+      for (var i = 0; i < elemMethods.length; i++) wrapMethod(ep, elemMethods[i]);
+      for (var i = 0; i < elemSetters.length; i++) wrapSetter(ep, elemSetters[i]);
+      var sp = w.ShadowRoot && w.ShadowRoot.prototype;
+      for (var i = 0; i < shadowMethods.length; i++) wrapMethod(sp, shadowMethods[i]);
+      wrapSetter(sp, "innerHTML");
+      var dp = w.Document && w.Document.prototype;
+      for (var i = 0; i < docMethods.length; i++) wrapMethod(dp, docMethods[i]);
+      var cp = w.CharacterData && w.CharacterData.prototype;
+      for (var i = 0; i < charMethods.length; i++) wrapMethod(cp, charMethods[i]);
+    } catch (e) {}
+    guardFrames(w);
   }
   guard(window);
 })();`
@@ -439,10 +504,17 @@ const NoRTCNested = `(function noRTCNested() {
   var tag = "<script>(" + noRTCNested + ")();<\/script>";
   function lead(s) {
     var i = 0;
+    if (s[0] === "\ufeff") i = 1;
     while (i < s.length && find(" \t\r\n\f", s[i]) >= 0) i++;
     if (lower(cut(s, i, i + 9)) === "<!doctype") {
-      var end = find(s, ">", i);
-      if (end >= 0) return cut(s, 0, end + 1) + tag + cut(s, end + 1);
+      var j = i + 9, q = "";
+      while (j < s.length) {
+        var c = s[j++];
+        if (q) { if (c === q) q = ""; }
+        else if (c === "\"" || c === "'") q = c;
+        else if (c === ">") return "<!doctype html>" + tag + cut(s, j);
+      }
+      return "<!doctype html>" + tag;
     }
     return tag + s;
   }
@@ -450,7 +522,9 @@ const NoRTCNested = `(function noRTCNested() {
     tt.createPolicy("default", {
       createHTML: function (s, type, sink) {
         s = str(s);
-        if (find(lower(str(sink)), "srcdoc") >= 0) return lead(s);
+        var k = lower(str(sink));
+        if (find(k, "document write") >= 0) return null;
+        if (find(k, "srcdoc") >= 0) return lead(s);
         return find(lower(s), "srcdoc") >= 0 ? null : s;
       },
       createScript: function (s) { return s; },
@@ -575,11 +649,27 @@ func EmbedFrame(src, scheme string, wheel bool) string {
 }
 
 func LeadWith(head, src string) string {
-	rest := strings.TrimLeft(src, " \t\r\n\f")
+	rest := strings.TrimLeft(strings.TrimPrefix(src, "\ufeff"), " \t\r\n\f")
 	if len(rest) >= 9 && strings.EqualFold(rest[:9], "<!doctype") {
-		if i := strings.IndexByte(rest, '>'); i >= 0 {
-			return rest[:i+1] + head + rest[i+1:]
+		var q byte
+		quoted := false
+		for i := 9; i < len(rest); i++ {
+			c := rest[i]
+			switch {
+			case q != 0:
+				if c == q {
+					q = 0
+				}
+			case c == '"' || c == '\'':
+				q, quoted = c, true
+			case c == '>':
+				if quoted {
+					return "<!doctype html>" + head + rest[i+1:]
+				}
+				return rest[:i+1] + head + rest[i+1:]
+			}
 		}
+		return "<!doctype html>" + head
 	}
 	return head + src
 }

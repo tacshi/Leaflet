@@ -343,12 +343,30 @@ func (a *App) templateHint(t store.Page) string {
 	if h, ok := a.templateHints[t.ID]; ok && h.stamp == stamp {
 		return h.hint
 	}
-	hint := templates.Hint(a.st, t, templates.Subpages(a.templates))
-	if a.templateHints == nil {
-		a.templateHints = map[string]templateHint{}
+	if a.templateHintsLoading == nil {
+		a.templateHintsLoading = map[string]string{}
 	}
-	a.templateHints[t.ID] = templateHint{stamp, hint}
-	return hint
+	if a.templateHintsLoading[t.ID] != stamp {
+		a.templateHintsLoading[t.ID] = stamp
+		st := a.st
+		subpages := templates.Subpages(a.templates)
+		var hint string
+		a.offMain(func() {
+			hint = templates.Hint(st, t, subpages)
+		}, func() {
+			if a.templateHintsLoading[t.ID] == stamp {
+				delete(a.templateHintsLoading, t.ID)
+			}
+			if a.templateHints == nil {
+				a.templateHints = map[string]templateHint{}
+			}
+			a.templateHints[t.ID] = templateHint{stamp, hint}
+		})
+		if h, ok := a.templateHints[t.ID]; ok && h.stamp == stamp {
+			return h.hint
+		}
+	}
+	return ""
 }
 
 // dropTemplateHints lets go of the hints of templates gone.

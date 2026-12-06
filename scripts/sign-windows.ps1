@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$TimestampServer = 'http://timestamp.digicert.com'
+$TimestampServer = 'https://timestamp.digicert.com'
 
 if (-not $env:LEAFLET_WINDOWS_CERTIFICATE) {
 	[Console]::Error.WriteLine('sign-windows.ps1: LEAFLET_WINDOWS_CERTIFICATE names no certificate')

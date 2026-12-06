@@ -13,7 +13,15 @@ final class DocumentSession {
     private var unsentSince: ContinuousClock.Instant?
     private static let pause = Duration.milliseconds(250)
     private static let maxWait = Duration.seconds(2)
-    private var held: (content: DocContent, tinted: Set<String>)?
+    private struct HeldUpdate {
+        let content: DocContent
+        let tinted: Set<String>
+        let byAgent: Bool
+        let notesOf: String?
+        let onApplied: (() -> Void)?
+    }
+
+    private var held: HeldUpdate?
     private var shown: [String: Shown] = [:]
     private var beside: [String: String] = [:]
 
@@ -82,11 +90,16 @@ final class DocumentSession {
     }
 
     @discardableResult
-    func update(_ content: DocContent, tinted: Set<String>, byAgent: Bool, notesOf: String? = nil)
+    func update(
+        _ content: DocContent, tinted: Set<String>, byAgent: Bool, notesOf: String? = nil,
+        onApplied: (() -> Void)? = nil
+    )
         -> Bool
     {
         if composing {
-            held = (content, tinted)
+            held = HeldUpdate(
+                content: content, tinted: tinted, byAgent: byAgent, notesOf: notesOf,
+                onApplied: onApplied)
             return false
         }
         let notesBefore = notesOf.flatMap { editor.node(ofBlock: $0)?.data }
@@ -289,9 +302,18 @@ final class DocumentSession {
     }
 
     private func sendComposed() -> Bool {
-        guard held != nil, !composing else { return false }
+        guard let pending = held, !composing else { return false }
         held = nil
-        send()
+        if !textView.isEditable || unsentSince == nil {
+            if update(
+                pending.content, tinted: pending.tinted, byAgent: pending.byAgent,
+                notesOf: pending.notesOf)
+            {
+                pending.onApplied?()
+            }
+        } else {
+            send()
+        }
         return true
     }
 

@@ -157,6 +157,8 @@ extension EditorController {
 /// where it is no formula.
 struct MathBlock: View {
     let node: DocNode
+    @Environment(\.palette) private var palette
+    @Environment(\.blockTextSize) private var textSize
     static let padding: CGFloat = 12
 
     private static func source(_ node: DocNode) -> String {
@@ -165,27 +167,36 @@ struct MathBlock: View {
     }
 
     @MainActor
-    static func picture(_ node: DocNode, width: CGFloat) -> MathPicture? {
+    static func picture(
+        _ node: DocNode, width: CGFloat, palette: Palette = BlockLook.defaultPalette,
+        textSize: CGFloat = BlockLook.defaultTextSize
+    ) -> MathPicture? {
         MathPictures.display(
-            source(node), size: BlockLook.textSize, width: max(width - 2 * padding, 40),
-            ink: UIColor(BlockLook.palette.text))
+            source(node), size: textSize, width: max(width - 2 * padding, 40),
+            ink: UIColor(palette.text))
     }
 
     @MainActor
-    static func height(_ node: DocNode, width: CGFloat) -> CGFloat {
-        guard let p = picture(node, width: width) else { return BlockCard.scaled(64) }
+    static func height(
+        _ node: DocNode, width: CGFloat, palette: Palette = BlockLook.defaultPalette,
+        textSize: CGFloat = BlockLook.defaultTextSize
+    ) -> CGFloat {
+        guard let p = picture(node, width: width, palette: palette, textSize: textSize) else {
+            return BlockCard.scaled(64)
+        }
         return max(p.ascent + p.descent + 2 * padding, 44)
     }
 
     var body: some View {
-        let palette = BlockLook.palette
         let tex = Self.source(node)
         GeometryReader { geo in
             Group {
                 if tex.isEmpty {
                     Label(L.renderedWriteFormula, systemImage: "function")
                         .font(.subheadline).foregroundStyle(palette.textMuted)
-                } else if let p = Self.picture(node, width: geo.size.width) {
+                } else if let p = Self.picture(
+                    node, width: geo.size.width, palette: palette, textSize: textSize)
+                {
                     Image(uiImage: p.image).accessibilityLabel(tex)
                 } else {
                     Text(tex).font(.footnote.monospaced()).foregroundStyle(palette.danger)

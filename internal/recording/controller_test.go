@@ -956,9 +956,9 @@ func TestCloudEndpointTranscribesFromTheDevice(t *testing.T) {
 		_, _ = io.WriteString(w, `{"segments":[{"start":0,"end":1.5,"text":" Hello. "}]}`)
 	}))
 	defer srv.Close()
-	client := http.DefaultClient.Transport
-	http.DefaultClient.Transport = toServer{srv.URL}
-	defer func() { http.DefaultClient.Transport = client }()
+	client := sttHTTPClient.Transport
+	sttHTTPClient.Transport = toServer{srv.URL}
+	defer func() { sttHTTPClient.Transport = client }()
 
 	r, _, _ := newTestController(t)
 	stt := store.SttSettings{Provider: Endpoint, BaseURL: "https://api.example.com/v1", Model: "whisper-1"}
@@ -1334,5 +1334,38 @@ func TestStopKeepsTheLiveTextAtOnce(t *testing.T) {
 	}
 	if rec, _ := st.Recording(id); rec.Status != "ready" || rec.Transcript[0].Text != "Hello" {
 		t.Errorf("after settling: %+v", rec)
+	}
+}
+
+type failingCapture struct{ err error }
+
+func (f failingCapture) Start(int, Sink) (Mic, error) { return nil, f.err }
+
+func TestSyncCaptureStartFailureCleansUp(t *testing.T) {
+	r, st, _ := newTestController(t)
+	r.input = failingCapture{err: errors.New("mic busy")}
+
+	inserted := false
+	err := r.Start("p1", store.SttSettings{Provider: "soniox"}, false, func(*doc.Node) { inserted = true })
+	if err == nil || err.Error() != "mic busy" {
+		t.Fatalf("Start err = %v, want mic busy", err)
+	}
+	if inserted {
+		t.Error("Start inserted recording block despite synchronous capture failure")
+	}
+	if r.Active() {
+		t.Error("controller stayed active after Start failure")
+	}
+	if left, _ := filepath.Glob(filepath.Join(st.Dir, "recordings", "*")); len(left) > 0 {
+		t.Errorf("Start left orphaned wav files: %v", left)
+	}
+
+	called := 0
+	err = r.Test(store.SttSettings{Provider: "soniox"}, false, time.Second, func(string, error) { called++ })
+	if err == nil || err.Error() != "mic busy" {
+		t.Fatalf("Test err = %v, want mic busy", err)
+	}
+	if called != 0 {
+		t.Errorf("Test callback fired %d times on synchronous Start error, want 0", called)
 	}
 }

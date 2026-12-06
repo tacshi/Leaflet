@@ -120,6 +120,12 @@ final class CoreClient: Sendable {
         try? await call { $0.start() }
     }
     nonisolated(nonsending) func stop() async { try? await call(waiting: true) { $0.stop() } }
+    nonisolated func stopAllAgents() { core.core.stopAllAgents() }
+    nonisolated func close() {
+        core.core.close()
+        platform.close()
+        listener.finish()
+    }
     nonisolated(nonsending) func kick() async { try? await call { $0.kick() } }
     nonisolated(nonsending) func syncNow() async throws {
         try await call(waiting: true) { try $0.syncNow() }
@@ -374,6 +380,8 @@ private final class EventBridge: NSObject, MobileEventsProtocol, Sendable {
     private let to: AsyncStream<CoreEvent>.Continuation
 
     init(_ to: AsyncStream<CoreEvent>.Continuation) { self.to = to }
+
+    func finish() { to.finish() }
 
     func changed(_ table: String?, pageID: String?) {
         to.yield(.changed(table: table ?? "", pageID: pageID ?? ""))

@@ -375,7 +375,8 @@ function Send-Release([string]$Version, [string]$Out, [string]$Notes, [string]$C
 		Fail "no SHA256SUMS in $Out, which lists what the build made to upload"
 	}
 	$files = @()
-	foreach ($name in (Read-Checksums $sumsFile).Keys) {
+	$sumsMap = Read-Checksums $sumsFile
+	foreach ($name in $sumsMap.Keys) {
 		$found = $null
 		foreach ($dir in $Dirs) {
 			$candidate = Join-Path $Out "$dir\$name"
@@ -385,6 +386,10 @@ function Send-Release([string]$Version, [string]$Out, [string]$Notes, [string]$C
 			}
 		}
 		if (-not $found) { Fail "SHA256SUMS lists $name, which is in none of the build's folders ($($Dirs -join ', '))" }
+		$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $found).Hash.ToLowerInvariant()
+		if ($actual -ne $sumsMap[$name].ToLowerInvariant()) {
+			Fail "SHA256SUMS mismatch for ${name}: got $actual, want $($sumsMap[$name])"
+		}
 		$files += $found
 	}
 	$manifests = @()

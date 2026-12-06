@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -73,11 +74,20 @@ var (
 	errNotPicture = errors.New("not a picture's link")
 )
 
-// newImageCache makes the cache netimage downloads through: there is one
-// netimage, so the last cache made is the one in use.
+var (
+	imageClientOnce  sync.Once
+	activeImageCache atomic.Pointer[imageCache]
+)
+
+// newImageCache makes the cache netimage downloads through: netimage's client
+// is installed once and delegates through activeImageCache so concurrent
+// callers never race on netimage's global HTTP client.
 func newImageCache(root string) *imageCache {
 	ic := &imageCache{root: root, gifs: map[string]*gifData{}, players: map[string]*gifPlayer{}, making: map[string]bool{}}
-	netimage.SetClient(&http.Client{Transport: pictureTransport{ic: ic, web: web.Transport()}})
+	activeImageCache.Store(ic)
+	imageClientOnce.Do(func() {
+		netimage.SetClient(&http.Client{Transport: pictureTransport{web: web.Transport()}})
+	})
 	return ic
 }
 
@@ -225,17 +235,25 @@ type pictureTransport struct {
 	web http.RoundTripper
 }
 
+func (t pictureTransport) cache() *imageCache {
+	if t.ic != nil {
+		return t.ic
+	}
+	return activeImageCache.Load()
+}
+
 func (t pictureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	ic := t.cache()
 	var res *http.Response
 	var data []byte
 	switch r.URL.Scheme {
 	case "file":
 		// Only as asked for: a page on the web can't redirect to a file.
-		if r.Response != nil {
+		if r.Response != nil || ic == nil {
 			return nil, errNotOwnFile
 		}
 		path := filePath(r.URL)
-		if !inFolder(t.ic.root, path) {
+		if !inFolder(ic.root, path) {
 			return nil, errNotOwnFile
 		}
 		d, err := os.ReadFile(path) // #nosec G304 -- in the library's folder
@@ -266,8 +284,8 @@ func (t pictureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := checkPixels(data); err != nil {
 		return nil, err
 	}
-	if animatedGIF(data) {
-		t.ic.keepGIF(firstURL(r), data)
+	if animatedGIF(data) && ic != nil {
+		ic.keepGIF(firstURL(r), data)
 		// Kept in memory only, as its player is, so it plays after a restart.
 		res.Header.Set("Cache-Control", "no-store")
 	}

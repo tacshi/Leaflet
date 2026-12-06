@@ -11,7 +11,7 @@ enum PagePDF {
         defer { try? FileManager.default.removeItem(at: file) }
         let paper = CGRect(x: 0, y: 0, width: page.width * 72, height: page.height * 72)
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WebPage.store
+        config.websiteDataStore = .nonPersistent()
         config.userContentController.addUserScript(
             WKUserScript(
                 source: WebBlockView.noRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false
@@ -33,7 +33,13 @@ enum PagePDF {
         // Its maps are drawn on their tiles meanwhile, each in place of its
         // plain drawing, which those the page doesn't draw in time keep.
         _ = try? await view.callAsyncJavaScript(
-            "await document.fonts.ready; await window.leafletMapsDrawn", contentWorld: .page)
+            """
+            await Promise.race([
+                (async () => { await document.fonts.ready; await window.leafletMapsDrawn; })(),
+                new Promise(resolve => setTimeout(resolve, 5000))
+            ]);
+            """,
+            contentWorld: .page)
 
         let renderer = UIPrintPageRenderer()
         renderer.addPrintFormatter(view.viewPrintFormatter(), startingAtPageAt: 0)

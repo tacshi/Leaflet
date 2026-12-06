@@ -100,6 +100,20 @@ final class SceneModel {
         close(model)
     }
 
+    func takeHeld(for id: String) -> PageModel? {
+        guard let held, held.id == id else { return nil }
+        self.held = nil
+        return held
+    }
+
+    func attach(_ model: PageModel) {
+        if let held, held !== model {
+            close(held)
+            self.held = nil
+        }
+        page = model
+    }
+
     func closeHeld() {
         closing = true
         if let held { close(held) }

@@ -3062,6 +3062,30 @@ struct EditorTests {
             }
         )
     }
+
+    @Test func heldExternalUpdateAppliesWhenCompositionCancelsWithoutEditing() {
+        let c = editor([block("p1", "paragraph", "Initial")])
+        var sentCount = 0
+        var appliedCount = 0
+        c.onEdit = { _ in sentCount += 1 }
+        c.textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0))
+        #expect(c.composing)
+
+        let incoming = DocContent(
+            document: DocNode(
+                id: "root", type: "page", data: nil,
+                children: [block("p1", "paragraph", "Remote update")]),
+            meta: nil)
+        let immediate = c.update(incoming, tinted: [], onApplied: { appliedCount += 1 })
+        #expect(!immediate)
+        #expect(appliedCount == 0)
+
+        c.textView.unmarkText()
+        c.composed()
+        #expect(appliedCount == 1)
+        #expect(sentCount == 0)
+        #expect(c.textView.text == "Remote update")
+    }
 }
 
 extension EditorController {

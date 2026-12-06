@@ -408,6 +408,8 @@ func (r *runner) changed(out map[string]any, err error) error {
 	return r.printJSON(out)
 }
 
+const maxCLIInput = 32 << 20
+
 func (r *runner) input() (string, error) {
 	if f, ok := r.o.In.(*os.File); ok {
 		if info, err := f.Stat(); err != nil || info.Mode()&os.ModeCharDevice != 0 {
@@ -417,8 +419,14 @@ func (r *runner) input() (string, error) {
 	if r.o.In == nil {
 		return "", nil
 	}
-	raw, err := io.ReadAll(r.o.In)
-	return strings.ReplaceAll(utf8Text(raw), "\r\n", "\n"), err
+	raw, err := io.ReadAll(io.LimitReader(r.o.In, maxCLIInput+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxCLIInput {
+		return "", fmt.Errorf("input is too large (at most %d MB)", maxCLIInput>>20)
+	}
+	return strings.ReplaceAll(utf8Text(raw), "\r\n", "\n"), nil
 }
 
 func (r *runner) inputWaits() bool {
@@ -827,6 +835,23 @@ func (r *runner) write(pageID string, parts []string) (map[string]any, error) {
 }
 
 func parts(md string) ([]string, error) {
+	if strings.Count(md, "\n") > 500 {
+		if cut, inList := middleLine(md); cut > 0 {
+			head, err := parts(md[:cut])
+			if err != nil {
+				return nil, err
+			}
+			rest := md[cut:]
+			if inList {
+				rest = renumbered(rest)
+			}
+			tail, err := parts(rest)
+			if err != nil {
+				return nil, err
+			}
+			return append(head, tail...), nil
+		}
+	}
 	blocks := doc.MarkdownBlocks(md)
 	if len(blocks) == 0 {
 		return nil, nil

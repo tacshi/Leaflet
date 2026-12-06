@@ -2,4 +2,4 @@
 
 package mobile
 
-func useDownloads(Platform) {}
+func platformDownload(Platform) func(string) error { return nil }

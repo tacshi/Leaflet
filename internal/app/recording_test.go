@@ -232,7 +232,17 @@ func TestSummarizeRecording(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
+	posted := make(chan func(), 4)
+	a.post = func(fn func()) { posted <- fn }
 	tt := ui.NewTester(func(c *ui.Context) { a.recordingBlock(c, n) }, 700, 400)
+	tt.Frame()
+	select {
+	case fn := <-posted:
+		fn()
+	case <-time.After(time.Second):
+		t.Fatal("recordingView never loaded")
+	}
+	a.post = func(func()) {}
 	tt.Frame()
 	if err := tt.Click(locales.RecActions()); err != nil {
 		t.Fatal(err)

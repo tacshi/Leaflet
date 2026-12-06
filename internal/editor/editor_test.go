@@ -94,7 +94,6 @@ func setup(t *testing.T) (*Editor, *ui.Tester, *fakeHost) {
 func freshClipboard(t *testing.T) {
 	empty := func() {
 		clip.text, clip.blocks, clip.delta, clip.token = "", nil, nil, ""
-		killed = ""
 	}
 	empty()
 	t.Cleanup(empty)

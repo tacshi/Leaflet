@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -313,9 +314,9 @@ func (h *Hub) Start(pageID string, o RunOptions) *Run {
 						tc.ListPages, tc.ReadOtherPage, tc.ListFolders, tc.CreatePage = nil, nil, nil, nil
 						tc.OthersWrite = true
 					}
+					tc.LinkedNow = func() bool { return h.linkedNow(ctx, pageID, online) }
 					if tc.ReadOtherPage != nil {
 						tc.Alone = func(id string) bool { return h.alone(ctx, id, online) }
-						tc.LinkedNow = func() bool { return h.linkedNow(ctx, pageID, online) }
 					}
 				}
 				res, err = RunLocal(ctx, client, req, tc, events)
@@ -334,6 +335,29 @@ func (h *Hub) Stop(pageID, runID string) {
 	}
 	run.Stopped = true
 	run.stop()
+}
+
+// StopAll cancels every running agent run immediately without waiting for the
+// host event queue, safe to call from any goroutine (such as iOS background
+// expiration).
+func (h *Hub) StopAll() {
+	h.runsMu.Lock()
+	cancel := h.endRuns
+	h.runs, h.endRuns = nil, nil
+	h.runsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	h.host.Update("", func() {
+		for _, s := range h.sessions {
+			for _, run := range s.Runs {
+				if run.Stoppable() {
+					run.Stopped = true
+					run.stop()
+				}
+			}
+		}
+	})
 }
 
 const chatSaveEvery = time.Second
@@ -621,16 +645,25 @@ func ReplyBlocks(reply string, run *Run) []*doc.Node {
 	var unload func([]*doc.Node)
 	unload = func(nodes []*doc.Node) {
 		for i, n := range nodes {
-			if n.Type == "image" {
+			switch n.Type {
+			case "image":
 				link := n.Str("url")
 				p := &doc.Node{ID: n.ID, Type: "paragraph", Children: n.Children}
-				text := cmp.Or(strings.TrimSpace(n.Str("alt")), link)
-				if strings.HasPrefix(link, "file:") {
-					// A file's address may be a place on a device, which no reader can follow.
-					text, link = cmp.Or(strings.TrimSpace(n.Str("alt")), path.Base(link)), ""
+				text := strings.TrimSpace(n.Str("alt"))
+				if text == "" {
+					if u, err := url.Parse(link); err == nil && u.Path != "" {
+						text = path.Base(u.Path)
+					} else {
+						text = path.Base(link)
+					}
+					if text == "." || text == "/" {
+						text = ""
+					}
 				}
-				p.SetDelta(doc.Delta{{Text: text, Attrs: doc.Attrs{Href: link}}})
+				p.SetDelta(doc.Delta{{Text: text}})
 				nodes[i] = p
+			case "card":
+				delete(n.Data, "image")
 			}
 			unload(nodes[i].Children)
 		}

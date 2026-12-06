@@ -89,21 +89,23 @@ type dialogs struct {
 	moveFolder string
 	moveQuery  string
 
-	historyOpen   bool
-	historyPage   string
-	historyTitle  string
-	history       []store.HistoryEntry
-	historyPick   int
-	historyView   int
-	historyDiff   codeeditor.DiffState
-	historyDiffOf string
-	versionOf     string
-	version       *doc.Content
-	versionMD     string
-	versionErr    error
-	sideBySide    bool
-	naming        bool
-	versionName   string
+	historyOpen        bool
+	historyPage        string
+	historyTitle       string
+	history            []store.HistoryEntry
+	historyGen         int
+	historyPick        int
+	historyView        int
+	historyDiff        codeeditor.DiffState
+	historyDiffOf      string
+	historyDiffLoading string
+	versionOf          string
+	version            *doc.Content
+	versionMD          string
+	versionErr         error
+	sideBySide         bool
+	naming             bool
+	versionName        string
 
 	shareOpen   bool
 	sharePage   string
@@ -242,9 +244,7 @@ func (a *App) openSearch() {
 	a.dialogs.searchOpen = true
 	a.dialogs.query = ""
 	a.dialogs.hitIndex = 0
-	a.dialogs.hits = a.searchHits("")
-	a.dialogs.searches++
-	a.dialogs.searched, a.dialogs.submitted = a.dialogs.searches, false
+	a.search("")
 }
 
 // submitSearch opens the chosen hit of the query typed: once its results
@@ -560,13 +560,31 @@ func (a *App) openHistory(id string) {
 		a.savePage()
 	}
 	d := &a.dialogs
-	d.historyOpen, d.historyPage, d.historyPick, d.historyDiffOf, d.versionOf, d.naming = true, id, 0, "", "", false
+	d.historyGen++
+	gen := d.historyGen
+	d.historyOpen, d.historyPage, d.historyPick, d.historyDiffOf, d.historyDiffLoading, d.versionOf, d.naming = true, id, 0, "", "", "", false
 	d.historyTitle = a.pageTitleOf(id)
-	// A page in the bin, which the sidebar does not list.
-	if p, err := a.st.Page(id); d.historyTitle == "" && err == nil && p.PurgedAt.IsZero() {
-		d.historyTitle = p.DisplayTitle()
-	}
-	d.history, _ = a.st.History(id)
+	d.history = nil
+	st, needTitle := a.st, d.historyTitle == ""
+	var title string
+	var history []store.HistoryEntry
+	a.offMain(func() {
+		if needTitle {
+			if p, err := st.Page(id); err == nil && p.PurgedAt.IsZero() {
+				title = p.DisplayTitle()
+			}
+		}
+		history, _ = st.History(id)
+	}, func() {
+		if d.historyGen != gen || !d.historyOpen || d.historyPage != id {
+			return
+		}
+		if title != "" && d.historyTitle == "" {
+			d.historyTitle = title
+		}
+		d.history = history
+		d.historyDiffOf, d.historyDiffLoading = "", ""
+	})
 }
 
 func (a *App) nameVersion(name string) {
@@ -727,21 +745,36 @@ func (a *App) historyVersion(h store.HistoryEntry) (*doc.Content, string, error)
 
 func (a *App) historyDiff(h store.HistoryEntry, content *doc.Content) *codeeditor.DiffState {
 	d := &a.dialogs
-	if d.historyDiffOf != h.ID {
-		now := a.st.Content(d.historyPage)
-		if now == nil {
-			now = doc.Empty()
-		}
-		old, cur := doc.PageMarkdown("", content, a.markdownOptions()), doc.PageMarkdown("", now, a.markdownOptions())
-		d.historyDiff = codeeditor.DiffState{
-			Old:  codeeditor.NewBuffer(old),
-			New:  codeeditor.NewBuffer(cur),
-			Wrap: true, NoLineNumbers: true,
-			// So stepping to the last change brings it to the middle too.
-			ScrollPastEnd: true,
-			Font:          ui.Font{Family: theme.PageFamily(old + cur), Size: 14},
-		}
-		d.historyDiffOf = h.ID
+	if d.historyDiffOf != h.ID && d.historyDiffLoading != h.ID {
+		d.historyDiffLoading = h.ID
+		gen, pageID, entryID := d.historyGen, d.historyPage, h.ID
+		st := a.st
+		old := doc.PageMarkdown("", content, a.markdownOptions())
+		mdOpts := a.markdownOptions()
+		var cur string
+		a.offMain(func() {
+			now := st.Content(pageID)
+			if now == nil {
+				now = doc.Empty()
+			}
+			cur = doc.PageMarkdown("", now, mdOpts)
+		}, func() {
+			if d.historyGen != gen || d.historyPage != pageID {
+				return
+			}
+			if d.historyDiffLoading == entryID {
+				d.historyDiffLoading = ""
+			}
+			d.historyDiff = codeeditor.DiffState{
+				Old:  codeeditor.NewBuffer(old),
+				New:  codeeditor.NewBuffer(cur),
+				Wrap: true, NoLineNumbers: true,
+				// So stepping to the last change brings it to the middle too.
+				ScrollPastEnd: true,
+				Font:          ui.Font{Family: theme.PageFamily(old + cur), Size: 14},
+			}
+			d.historyDiffOf = entryID
+		})
 	}
 	d.historyDiff.Layout = codeeditor.DiffUnified
 	if d.sideBySide {
@@ -1037,7 +1070,7 @@ func (a *App) installCloudflared(c *ui.Context) {
 			ui.Spinner(c).Size(12, 12)
 			ui.Text(c, locales.PubWaiting()).FontSize(12).TextColor(pal.TextMuted).Grow(1)
 			if button(c, "guide", "", locales.PubInstallGuide()).Clicked() {
-				_ = mygo.Shell.OpenExternal(cloudflaredDownloads)
+				go func() { _ = mygo.Shell.OpenExternal(cloudflaredDownloads) }()
 			}
 		})
 	})

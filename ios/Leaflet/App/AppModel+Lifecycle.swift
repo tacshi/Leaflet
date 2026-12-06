@@ -20,11 +20,10 @@ extension AppModel {
         let leaving = leavings.begin()
         task.begin("Save and sync") { [weak self] in
             guard let self, stays(away: leaving), let client else { return }
-            let pages = agentPages
+            client.stopAllAgents()
             let stopped = DispatchSemaphore(value: 0)
             Task.detached(priority: .userInitiated) {
                 await client.stop()
-                await Self.stopAgents(on: pages, client)
                 stopped.signal()
             }
             // The app is suspended once this returns, so the sync and the runs are stopped before
@@ -135,8 +134,8 @@ enum AgentHold: Equatable {
     /// How long before the time away runs out the agents are stopped, for their runs to end
     /// and be saved within it.
     static let margin: TimeInterval = 8
-    /// How long the app waits, as that time is up, for agents still at work to be stopped.
-    static let lastWait: TimeInterval = 3
+    /// How long the app waits, as that time is up, for sync to stop before suspension.
+    static let lastWait: TimeInterval = 0.5
 
     static func next(atWork: Bool, remaining: TimeInterval, stopping: Bool) -> AgentHold {
         guard atWork else { return .end }

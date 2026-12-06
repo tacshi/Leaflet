@@ -53,6 +53,10 @@ func (q *queue) call(fn func()) {
 
 func (q *queue) post(fn func()) {
 	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
 	q.fns = append(q.fns, fn)
 	q.mu.Unlock()
 	q.wake.Signal()
@@ -69,7 +73,12 @@ func (q *queue) close() {
 
 func (q *queue) do(fn func()) {
 	done := make(chan *panicked, 1)
-	q.post(func() {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	q.fns = append(q.fns, func() {
 		ok := false
 		defer func() {
 			if ok {
@@ -81,6 +90,8 @@ func (q *queue) do(fn func()) {
 		fn()
 		ok = true
 	})
+	q.mu.Unlock()
+	q.wake.Signal()
 	if p := <-done; p != nil {
 		panic(p)
 	}

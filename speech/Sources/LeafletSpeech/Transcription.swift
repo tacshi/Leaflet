@@ -92,7 +92,9 @@ public enum Transcription {
             attributeOptions: [.audioTimeRange])
         let reserved = await AssetInventory.reservedLocales
         if !reserved.contains(locale) {
-            if reserved.count >= AssetInventory.maximumReservedLocales, let oldest = reserved.first {
+            if reserved.count >= AssetInventory.maximumReservedLocales,
+                let oldest = reserved.first
+            {
                 await AssetInventory.release(reservedLocale: oldest)
             }
             _ = try? await AssetInventory.reserve(locale: locale)

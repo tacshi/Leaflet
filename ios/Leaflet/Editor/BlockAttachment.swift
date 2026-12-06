@@ -155,7 +155,8 @@ final class BlockViews {
             }
         }
         drop(id)
-        let pal = (textView as? EditorTextView)?.controller?.style.palette ?? BlockLook.defaultPalette
+        let pal =
+            (textView as? EditorTextView)?.controller?.style.palette ?? BlockLook.defaultPalette
         if let page = BlockCard.page(for: node, palette: pal) {
             let web = WebBlockView(html: page, interactive: node.type == "embed", dark: pal.isDark)
             web.clipsToBounds = true

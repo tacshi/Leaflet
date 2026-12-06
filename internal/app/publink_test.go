@@ -1117,7 +1117,8 @@ func TestPubSVGServedSandboxedAndQuotedDoctypeEmbedGuarded(t *testing.T) {
 	if !strings.HasPrefix(body, "<!doctype html><meta charset") {
 		t.Errorf("quoted doctype not canonicalized: %.80q", body)
 	}
-	if strings.Index(body, rendered.EmbedNoRTCNested) < 0 || strings.Index(body, rendered.EmbedNoRTCNested) > strings.Index(body, "new RTCPeerConnection") {
+	idx := strings.Index(body, rendered.EmbedNoRTCNested)
+	if idx < 0 || idx > strings.Index(body, "new RTCPeerConnection") {
 		t.Errorf("NoRTCNested did not precede attacker script: %s", body)
 	}
 }

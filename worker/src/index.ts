@@ -141,7 +141,8 @@ async function token(request: Request, env: Env): Promise<Response> {
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         "Accept": "application/json",
-        "Authorization": "Basic " + btoa(`${encodeURIComponent(env.CLIENT_ID)}:${encodeURIComponent(env.CLIENT_SECRET)}`),
+        "Authorization": "Basic " +
+          btoa(`${encodeURIComponent(env.CLIENT_ID)}:${encodeURIComponent(env.CLIENT_SECRET)}`),
       },
       body: out,
       signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),

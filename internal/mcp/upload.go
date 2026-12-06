@@ -176,16 +176,8 @@ func (t *pageTools) uploads(raw any) ([]upload, error) {
 	return out, nil
 }
 
-// localFile is the file at path, an absolute path, one starting with ~/, or a
-// file:// URL: a file, not a folder.
-func localFile(path string) (string, error) {
-	p, _, f, err := openLocalFile(path)
-	if f != nil {
-		_ = f.Close()
-	}
-	return p, err
-}
-
+// openLocalFile opens and validates the file at path, an absolute path, one
+// starting with ~/, or a file:// URL: a regular file on this computer, not a folder.
 func openLocalFile(path string) (string, string, *os.File, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {

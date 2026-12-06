@@ -115,12 +115,13 @@ as $$
   )
   select case
     when (select auth.uid()) is null then false
-    when exists (select 1 from chain where purged_at is not null) then false
+    when exists (select 1 from chain where depth = 0 and purged_at is not null) then false
     when exists (
       select 1 from public.pages p
       join public.spaces s on s.id = p.space_id
       where p.id = p_page_id and s.owner_id = (select auth.uid())
     ) then true
+    when exists (select 1 from chain where purged_at is not null) then false
     else exists (
       select 1 from chain c
       join public.page_permissions pp on pp.page_id = c.id

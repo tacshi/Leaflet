@@ -730,7 +730,7 @@ func isValidDomainHost(host string) (tld string, labels int, ok bool) {
 		}
 		for i := range len(p) {
 			c := p[i]
-			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
 				return "", 0, false
 			}
 		}

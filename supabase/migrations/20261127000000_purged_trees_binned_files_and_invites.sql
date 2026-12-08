@@ -135,6 +135,14 @@ $$;
 revoke execute on function public.can_read_page(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.can_read_page(uuid) to authenticated;
 
+drop policy if exists pages_select on public.pages;
+create policy pages_select on public.pages for select to authenticated
+  using (
+    public.is_space_owner(space_id)
+    or public.page_role(id) is not null
+    or (parent_id is not null and placed_at = now() and public.can_view_page(parent_id))
+  );
+
 -- ---------------------------------------------------------------------------
 -- pages_purge, pages_purged, purged_objects policies
 -- ---------------------------------------------------------------------------

@@ -90,6 +90,7 @@ type App struct {
 	editable             map[string]bool // whether each page can be edited, as last read; main thread only
 	recs                 map[string]recView
 	recsLoading          map[string]bool
+	recsGen              int
 	recOpen              map[string]bool
 	templateHintsLoading map[string]string
 	pending              int
@@ -618,7 +619,7 @@ func (a *App) core() *core.Core {
 }
 
 func (a *App) keepCore(c *core.Core) *core.Core {
-	c.OpenURL = func(u string) { _ = mygo.Shell.OpenExternal(u) }
+	c.OpenURL = func(u string) { go func() { _ = mygo.Shell.OpenExternal(u) }() }
 	c.WatchICloud = a.watchICloud
 	c.Settings = func() store.Settings { return a.settings }
 	c.SaveSettings = func(s store.Settings) { a.settings = s; a.saveSettings() }
@@ -724,7 +725,7 @@ func (a *App) reload(ch store.Change) {
 		a.editable = nil
 	}
 	if all || ch.Table == "recordings" {
-		a.recs = nil
+		a.recsGen++
 		a.recsLoading = nil
 	}
 	if all || ch.Table == "pages" || ch.Table == "page_contents" {

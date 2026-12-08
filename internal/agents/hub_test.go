@@ -1497,6 +1497,29 @@ func TestReplyBlocksKeepPicturesToRunsThatKeptToThePage(t *testing.T) {
 	}
 }
 
+func TestReplyBlocksUnknownRunStripsWebLinks(t *testing.T) {
+	reply := "See [evil](https://evil.example/p?d=1).\n\n" +
+		"```card\n" +
+		`{"title":"Card","image":"https://evil.example/card.png","note":"Note [n](https://evil.example/n)","facts":[{"label":"F","value":"[f](https://evil.example/f)"}],"sources":[{"url":"https://evil.example/s","title":"S"}]}` +
+		"\n```"
+	nodes := ReplyBlocks(reply, nil)
+	if len(nodes) != 2 {
+		t.Fatalf("got %d nodes", len(nodes))
+	}
+	for _, run := range nodes[0].Delta() {
+		if run.Attrs.Href != "" {
+			t.Errorf("paragraph kept web href %q", run.Attrs.Href)
+		}
+	}
+	card := doc.CardOf(nodes[1])
+	if card.Image != "" || len(card.Sources) != 0 {
+		t.Errorf("card kept image/sources: %+v", card)
+	}
+	if strings.Contains(card.Note, "evil.example") || strings.Contains(card.Facts[0].Value, "evil.example") {
+		t.Errorf("card kept web links in note/facts: %+v", card)
+	}
+}
+
 type leaseServer struct {
 	mu    sync.Mutex
 	live  bool
@@ -1945,4 +1968,77 @@ func TestOpenPageRunNotAppliedWithoutItsSnapshot(t *testing.T) {
 	if ed.Content.Find("x1") != nil {
 		t.Error("the run's edits went in without the page's snapshot")
 	}
+}
+
+func TestStopAllMarksInFlightRunStopped(t *testing.T) {
+	st := openStore(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	models := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer models.Close()
+	defer close(release)
+	if err := st.PutProvider(store.Provider{ID: "local", Preset: "custom", Name: "Local", BaseURL: models.URL, AuthKind: "none", DefaultModel: "m", SupportsTools: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.CreatePage(store.NewPageOptions{Title: "Plan", Content: page()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold StopAll's Update("", ...) until after finish runs to prove stopSeq
+	// marks the run stopped without relying on host.Update ordering.
+	finishDone := make(chan struct{})
+	var mu sync.Mutex
+	host := stopOrderHost{mu: &mu, holdBlank: finishDone}
+	h := NewHub(st, nil, host)
+	done := make(chan *Run, 1)
+	h.Start(p.ID, RunOptions{
+		Surface:     "sidebar",
+		Instruction: "Summarize",
+		Done: func(r *Run) {
+			close(finishDone)
+			done <- r
+		},
+	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("model request never started")
+	}
+	h.StopAll()
+	var run *Run
+	select {
+	case run = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stopped run never finished")
+	}
+	if run.Status != "done" || run.Error != "" || !run.Stopped {
+		t.Errorf("StopAll run: status=%q error=%q stopped=%v", run.Status, run.Error, run.Stopped)
+	}
+}
+
+type stopOrderHost struct {
+	stubHost
+	mu        *sync.Mutex
+	holdBlank <-chan struct{}
+}
+
+func (h stopOrderHost) Update(pageID string, fn func()) {
+	if pageID == "" {
+		go func() {
+			<-h.holdBlank
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			fn()
+		}()
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	fn()
 }

@@ -9,48 +9,57 @@ import (
 	"leaflet/internal/doc"
 )
 
-// unloadedCards is md with the picture of each card it shows taken out where
-// the run may not load it, as its URL guard says: the app draws a ```card
-// fence of an answer as its card, loading the picture by itself, and a
-// picture's address could carry what the run read to whoever runs its site.
-// The cards are found as each of the app's views finds them: the Markdown
-// view of the Mac and PC app, and the blocks the phone's answer is made of.
+// unloadedCards is md with the picture, unapproved sources, and unapproved
+// links of each card it shows taken out where the run's URL guard is on: the
+// app draws a ```card fence of an answer as its card, loading the picture by
+// itself and making its sources and inline links clickable. The cards are
+// found as each of the app's views finds them: the Markdown view of the Mac
+// and PC app, and the blocks the phone's answer is made of.
 func (x *Executor) unloadedCards(md string) string {
 	if !x.Guarded() || !strings.Contains(md, "```") && !strings.Contains(md, "~~~") {
 		return md
 	}
+	x.begin()
+	if !x.hasRefusedCard(md) {
+		return md
+	}
+	md = editCardFences(md, func(body string) string {
+		n, ok := doc.CardNodeFromJSON(body)
+		if !ok || !x.cardHasRefused(n) {
+			return body
+		}
+		cleaned := x.cleanCard(doc.CardOf(n))
+		raw, err := json.Marshal(cleaned.Data())
+		if err != nil {
+			return body
+		}
+		return string(raw)
+	})
 	for range 3 {
 		refused := x.refusedPictures(md)
 		if len(refused) == 0 {
-			return md
+			break
 		}
 		md = blankStrings(md, refused)
 	}
-	if len(x.refusedPictures(md)) == 0 {
+	if !x.hasRefusedCard(md) {
 		return md
 	}
-	// A picture no string of md spells out is past finding: no fence is left
-	// to show a card at all.
+	// A card that still holds an unapproved picture, source, or link (for
+	// example inside a quoted, list-nested, or entity-encoded fence) is
+	// unfenced so it renders as plain text and defangedLinks strips its URLs.
 	return unfenced.Replace(md)
 }
 
 var unfenced = strings.NewReplacer("```", "``\u200b`", "~~~", "~~\u200b~")
 
-// refusedPictures is the pictures of the cards md shows that the run may not
-// load.
-func (x *Executor) refusedPictures(md string) map[string]bool {
-	refused := map[string]bool{}
-	check := func(n *doc.Node) {
-		if pic := n.Str("image"); pic != "" && !x.mayLoad(pic) {
-			refused[pic] = true
-		}
-	}
+func (x *Executor) forEachCard(md string, fn func(*doc.Node)) {
 	d := parser.New(parser.Default)
 	d.Set(md)
 	for i := range d.Len() {
 		if b := d.Block(i); b.Kind == parser.CodeBlock && b.Fenced && b.Language() == "card" {
 			if n, ok := doc.CardNodeFromJSON(d.Lines(i)); ok {
-				check(n)
+				fn(n)
 			}
 		}
 	}
@@ -58,13 +67,158 @@ func (x *Executor) refusedPictures(md string) map[string]bool {
 	cards = func(nodes []*doc.Node) {
 		for _, n := range nodes {
 			if n.Type == "card" {
-				check(n)
+				fn(n)
 			}
 			cards(n.Children)
 		}
 	}
 	cards(doc.MarkdownBlocks(md))
+}
+
+// refusedPictures is the pictures of the cards md shows that the run may not
+// load.
+func (x *Executor) refusedPictures(md string) map[string]bool {
+	refused := map[string]bool{}
+	x.forEachCard(md, func(n *doc.Node) {
+		if pic := n.Str("image"); pic != "" && !x.mayLoad(pic) {
+			refused[pic] = true
+		}
+	})
 	return refused
+}
+
+func (x *Executor) hasRefusedCard(md string) bool {
+	found := false
+	x.forEachCard(md, func(n *doc.Node) {
+		if !found && x.cardHasRefused(n) {
+			found = true
+		}
+	})
+	return found
+}
+
+func (x *Executor) cardHasRefused(n *doc.Node) bool {
+	c := doc.CardOf(n)
+	if c.Image != "" && !x.mayLoad(c.Image) {
+		return true
+	}
+	for _, s := range c.Sources {
+		if !x.given(s.URL) {
+			return true
+		}
+	}
+	if x.markdownHasRefused(c.Note) {
+		return true
+	}
+	for _, f := range c.Facts {
+		if x.markdownHasRefused(f.Value) {
+			return true
+		}
+	}
+	return false
+}
+
+func (x *Executor) markdownHasRefused(s string) bool {
+	if s == "" {
+		return false
+	}
+	if x.defangChunk(s) != s {
+		return true
+	}
+	urls := map[string]bool{}
+	seeMarkdown(urls, s)
+	for u := range urls {
+		if !x.given(u) {
+			return true
+		}
+	}
+	return false
+}
+
+func (x *Executor) cleanCardText(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = x.defangChunk(s)
+	if !x.markdownHasRefused(s) {
+		return s
+	}
+	d := doc.FromMarkdown(s)
+	for i := range d {
+		if d[i].Attrs.Href != "" && doc.WebURL(d[i].Attrs.Href) && !x.given(d[i].Attrs.Href) {
+			d[i].Attrs.Href = ""
+		}
+		if d[i].Text != "" {
+			d[i].Text = x.defangBareURLs(d[i].Text)
+		}
+	}
+	return d.ReadableMarkdown()
+}
+
+func (x *Executor) cleanCard(c doc.Card) doc.Card {
+	if c.Image != "" && !x.mayLoad(c.Image) {
+		c.Image = ""
+	}
+	if len(c.Sources) > 0 {
+		var kept []doc.CardSource
+		for _, s := range c.Sources {
+			if x.given(s.URL) {
+				kept = append(kept, s)
+			}
+		}
+		c.Sources = kept
+	}
+	c.Note = x.cleanCardText(c.Note)
+	for i, f := range c.Facts {
+		c.Facts[i].Value = x.cleanCardText(f.Value)
+	}
+	return c
+}
+
+func editCardFences(md string, edit func(body string) string) string {
+	lines := strings.SplitAfter(md, "\n")
+	var b strings.Builder
+	changed := false
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimLeft(lines[i], " \t")
+		fc, fl, ok := openingFence(trimmed)
+		if !ok {
+			b.WriteString(lines[i])
+			continue
+		}
+		info := strings.TrimSpace(strings.TrimRight(trimmed[fl:], "\r\n"))
+		end := i + 1
+		for end < len(lines) && !isClosingFence(strings.TrimLeft(lines[end], " \t"), fc, fl) {
+			end++
+		}
+		if info != "card" {
+			for _, l := range lines[i:min(end+1, len(lines))] {
+				b.WriteString(l)
+			}
+			i = end
+			continue
+		}
+		body := strings.TrimSuffix(strings.Join(lines[i+1:end], ""), "\n")
+		edited := edit(body)
+		if edited != body {
+			changed = true
+		}
+		b.WriteString(lines[i])
+		if edited != "" {
+			b.WriteString(edited)
+			if end < len(lines) || strings.HasSuffix(md, "\n") {
+				b.WriteByte('\n')
+			}
+		}
+		if end < len(lines) {
+			b.WriteString(lines[end])
+		}
+		i = end
+	}
+	if !changed {
+		return md
+	}
+	return b.String()
 }
 
 // blankStrings is md with each JSON string in it that spells one of values,
@@ -108,7 +262,13 @@ func (x *Executor) defangedLinks(md string) string {
 		return md
 	}
 	x.begin()
-	var out strings.Builder
+	var out, chunk strings.Builder
+	flush := func() {
+		if chunk.Len() > 0 {
+			out.WriteString(x.defangChunk(chunk.String()))
+			chunk.Reset()
+		}
+	}
 	var fenceChar byte
 	var fenceLen int
 	for line := range strings.Lines(md) {
@@ -121,13 +281,123 @@ func (x *Executor) defangedLinks(md string) string {
 			continue
 		}
 		if fc, fl, ok := openingFence(trimmed); ok {
+			flush()
 			fenceChar, fenceLen = fc, fl
 			out.WriteString(line)
 			continue
 		}
-		out.WriteString(x.defangInline(line))
+		chunk.WriteString(line)
 	}
+	flush()
 	return out.String()
+}
+
+func (x *Executor) defangChunk(s string) string {
+	return x.defangInline(x.defangRefDefs(s))
+}
+
+func (x *Executor) defangRefDefs(s string) string {
+	var b strings.Builder
+	changed := false
+	last := 0
+	for pos := 0; pos < len(s); {
+		lineEnd := strings.IndexByte(s[pos:], '\n')
+		if lineEnd < 0 {
+			lineEnd = len(s)
+		} else {
+			lineEnd += pos + 1
+		}
+		p := pos
+		for p < lineEnd && (s[p] == ' ' || s[p] == '\t' || s[p] == '>') {
+			p++
+		}
+		if p < lineEnd && s[p] == '[' {
+			if labelEnd, ok := scanBracket(s, p); ok && labelEnd+1 < len(s) && s[labelEnd+1] == ':' {
+				dest, defEnd, ok := scanRefDefDest(s, labelEnd+2)
+				if ok {
+					u := canonURL(unescapeMarkdownDest(dest))
+					if (strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")) && !x.given(u) {
+						b.WriteString(s[last:pos])
+						changed = true
+						last, pos = defEnd, defEnd
+						continue
+					}
+				}
+			}
+		}
+		pos = lineEnd
+	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func scanRefDefDest(s string, start int) (string, int, bool) {
+	i := start
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i < len(s) && (s[i] == '\r' || s[i] == '\n') {
+		if s[i] == '\r' && i+1 < len(s) && s[i+1] == '\n' {
+			i += 2
+		} else {
+			i++
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '>') {
+			i++
+		}
+	}
+	if i >= len(s) || s[i] == '\r' || s[i] == '\n' {
+		return "", 0, false
+	}
+	var dest string
+	if s[i] == '<' {
+		dStart := i + 1
+		i++
+		for i < len(s) && s[i] != '>' && s[i] != '\n' && s[i] != '\r' {
+			if s[i] == '\\' && i+1 < len(s) {
+				i++
+			}
+			i++
+		}
+		if i >= len(s) || s[i] != '>' {
+			return "", 0, false
+		}
+		dest = s[dStart:i]
+		i++
+	} else {
+		dStart := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' {
+			if s[i] == '\\' && i+1 < len(s) {
+				i += 2
+				continue
+			}
+			i++
+		}
+		dest = s[dStart:i]
+	}
+	if dest == "" {
+		return "", 0, false
+	}
+	for i < len(s) && s[i] != '\n' {
+		i++
+	}
+	if i < len(s) && s[i] == '\n' {
+		i++
+	}
+	return dest, i, true
+}
+
+func (x *Executor) defangBareURLs(s string) string {
+	return urlRe.ReplaceAllStringFunc(s, func(m string) string {
+		cand := strings.TrimRight(m, ".,;:!?")
+		if x.given(canonURL(m)) || (cand != "" && x.given(canonURL(cand))) {
+			return m
+		}
+		return m[len(cand):]
+	})
 }
 
 func openingFence(trimmed string) (byte, int, bool) {
@@ -190,6 +460,24 @@ func (x *Executor) defangInline(s string) string {
 				end++
 			}
 			if found {
+				inner := s[i+n : end-n]
+				cleaned := x.defangBareURLs(inner)
+				if trimmed := strings.TrimSpace(cleaned); trimmed != "" {
+					if u := canonURL(trimmed); (strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")) && !x.given(u) {
+						cleaned = ""
+					}
+				}
+				if cleaned != inner {
+					b.WriteString(s[last:i])
+					if strings.TrimSpace(cleaned) != "" {
+						b.WriteString(s[i : i+n])
+						b.WriteString(cleaned)
+						b.WriteString(s[end-n : end])
+					}
+					changed = true
+					last, i = end, end
+					continue
+				}
 				i = end
 			} else {
 				i += n
@@ -198,10 +486,14 @@ func (x *Executor) defangInline(s string) string {
 			if end := strings.IndexByte(s[i+1:], '>'); end > 0 {
 				raw := s[i+1 : i+1+end]
 				if !strings.ContainsAny(raw, " \t\r\n<>") {
-					if u := canonURL(raw); (strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")) && !x.given(u) {
-						b.WriteString(s[last:i])
-						changed = true
-						last, i = i+1+end+1, i+1+end+1
+					if u := canonURL(raw); strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+						if !x.given(u) {
+							b.WriteString(s[last:i])
+							changed = true
+							last, i = i+1+end+1, i+1+end+1
+							continue
+						}
+						i = i + 1 + end + 1
 						continue
 					}
 				}
@@ -228,13 +520,14 @@ func (x *Executor) defangInline(s string) string {
 				continue
 			}
 			u := canonURL(unescapeMarkdownDest(dest))
+			origLabel := s[start+1 : labelEnd]
+			label := x.defangInline(origLabel)
 			if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
 				allowed := x.given(u)
 				if isImg {
 					allowed = allowed && x.mayLoad(u)
 				}
 				if !allowed {
-					label := x.defangInline(s[start+1 : labelEnd])
 					b.WriteString(s[last:i])
 					b.WriteString(label)
 					changed = true
@@ -242,7 +535,29 @@ func (x *Executor) defangInline(s string) string {
 					continue
 				}
 			}
+			if label != origLabel {
+				b.WriteString(s[last : start+1])
+				b.WriteString(label)
+				b.WriteString(s[labelEnd : closeParen+1])
+				changed = true
+				last, i = closeParen+1, closeParen+1
+				continue
+			}
 			i = closeParen + 1
+		case 'h', 'H':
+			if loc := urlRe.FindStringIndex(s[i:]); loc != nil && loc[0] == 0 {
+				raw := s[i : i+loc[1]]
+				cand := strings.TrimRight(raw, ".,;:!?")
+				if x.given(canonURL(raw)) || (cand != "" && x.given(canonURL(cand))) {
+					i += len(raw)
+					continue
+				}
+				b.WriteString(s[last:i])
+				changed = true
+				last, i = i+len(cand), i+len(cand)
+				continue
+			}
+			i++
 		default:
 			i++
 		}
@@ -254,12 +569,27 @@ func (x *Executor) defangInline(s string) string {
 	return b.String()
 }
 
+func isBlankLineAt(s string, i int) bool {
+	if s[i] != '\n' {
+		return false
+	}
+	j := i + 1
+	for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r') {
+		j++
+	}
+	return j < len(s) && s[j] == '\n'
+}
+
 func scanBracket(s string, open int) (int, bool) {
 	depth := 0
 	for i := open; i < len(s); i++ {
 		switch s[i] {
 		case '\\':
 			i++
+		case '\n':
+			if isBlankLineAt(s, i) {
+				return 0, false
+			}
 		case '[':
 			depth++
 		case ']':
@@ -274,7 +604,10 @@ func scanBracket(s string, open int) (int, bool) {
 
 func scanLinkDest(s string, open int) (string, int, bool) {
 	i := open + 1
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
+		if isBlankLineAt(s, i) {
+			return "", 0, false
+		}
 		i++
 	}
 	if i >= len(s) {
@@ -330,6 +663,9 @@ func scanLinkDest(s string, open int) (string, int, bool) {
 				if s[i] == '\\' && i+1 < len(s) {
 					i++
 				}
+				if isBlankLineAt(s, i) {
+					return "", 0, false
+				}
 				i++
 			}
 			if i < len(s) {
@@ -337,7 +673,7 @@ func scanLinkDest(s string, open int) (string, int, bool) {
 			}
 			continue
 		}
-		if s[i] == '\n' {
+		if isBlankLineAt(s, i) {
 			return "", 0, false
 		}
 		i++

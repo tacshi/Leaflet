@@ -401,11 +401,13 @@ const NoRTC = `(function () {
   var frameTypes = ["HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement"];
   var frameProps = ["contentWindow", "contentDocument"];
   var nodeMethods = ["appendChild", "insertBefore", "replaceChild"];
-  var elemMethods = ["append", "prepend", "before", "after", "replaceWith", "insertAdjacentElement", "insertAdjacentHTML", "setHTMLUnsafe"];
+  var elemMethods = ["append", "prepend", "before", "after", "replaceWith", "insertAdjacentElement", "insertAdjacentHTML", "setHTMLUnsafe", "moveBefore"];
   var elemSetters = ["innerHTML", "outerHTML"];
-  var shadowMethods = ["append", "prepend", "setHTMLUnsafe"];
-  var docMethods = ["append", "prepend", "write", "writeln"];
+  var shadowMethods = ["append", "prepend", "setHTMLUnsafe", "moveBefore"];
+  var docMethods = ["append", "prepend", "write", "writeln", "moveBefore"];
+  var fragMethods = ["moveBefore", "append", "prepend"];
   var charMethods = ["before", "after", "replaceWith"];
+  var rangeMethods = ["insertNode", "surroundContents"];
   function guardFrames(w) {
     try {
       for (var i = 0; i < w.length; i++) {
@@ -474,8 +476,14 @@ const NoRTC = `(function () {
       wrapSetter(sp, "innerHTML");
       var dp = w.Document && w.Document.prototype;
       for (var i = 0; i < docMethods.length; i++) wrapMethod(dp, docMethods[i]);
+      var fp = w.DocumentFragment && w.DocumentFragment.prototype;
+      for (var i = 0; i < fragMethods.length; i++) wrapMethod(fp, fragMethods[i]);
       var cp = w.CharacterData && w.CharacterData.prototype;
       for (var i = 0; i < charMethods.length; i++) wrapMethod(cp, charMethods[i]);
+      var dtp = w.DocumentType && w.DocumentType.prototype;
+      for (var i = 0; i < charMethods.length; i++) wrapMethod(dtp, charMethods[i]);
+      var rp = w.Range && w.Range.prototype;
+      for (var i = 0; i < rangeMethods.length; i++) wrapMethod(rp, rangeMethods[i]);
     } catch (e) {}
     guardFrames(w);
   }

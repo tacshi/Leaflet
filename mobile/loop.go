@@ -6,6 +6,7 @@ import (
 	"log"
 	"runtime/debug"
 	"sync"
+	"time"
 
 	"leaflet/locales"
 )
@@ -69,6 +70,25 @@ func (q *queue) close() {
 	q.closed = true
 	q.mu.Unlock()
 	q.wake.Signal()
+}
+
+// drain waits up to d for work already queued on q to finish.
+func (q *queue) drain(d time.Duration) {
+	done := make(chan struct{})
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	q.fns = append(q.fns, func() { close(done) })
+	q.mu.Unlock()
+	q.wake.Signal()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func (q *queue) do(fn func()) {

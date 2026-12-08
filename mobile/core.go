@@ -187,6 +187,7 @@ const cancelKept = 10 * time.Minute
 func (c *Core) Stop() {
 	defer catch(nil)
 	c.core.Stop()
+	c.q.drain(250 * time.Millisecond)
 }
 
 func (c *Core) StopAllAgents() {

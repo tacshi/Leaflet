@@ -73,7 +73,10 @@ func TestNoRTCGuardsFramesReached(t *testing.T) {
 	if EmbedNoRTC != "<script>"+NoRTC+"</script>" || !strings.HasPrefix(EmbedFrame("<p>x</p>", "light", false), `<meta http-equiv="Content-Security-Policy" content="`+EmbedCSP+`">`+EmbedNoRTC) {
 		t.Error("the embed's frame does not start without WebRTC")
 	}
-	for _, want := range []string{"RTCPeerConnection", "contentWindow", "contentDocument", "HTMLIFrameElement", "configurable: false"} {
+	for _, want := range []string{
+		"RTCPeerConnection", "contentWindow", "contentDocument", "HTMLIFrameElement", "configurable: false",
+		"insertNode", "surroundContents", "w.Range", "moveBefore", "w.DocumentFragment", "w.DocumentType",
+	} {
 		if !strings.Contains(NoRTC, want) {
 			t.Errorf("NoRTC lacks %s", want)
 		}

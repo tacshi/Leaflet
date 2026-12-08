@@ -473,12 +473,14 @@ func (a *App) notHere(f store.File, fetching bool) {
 }
 
 func openSafely(path string) {
-	markDownloaded(path)
-	if runsAsProgram(path) {
-		mygo.Shell.ShowItemInFolder(path)
-		return
-	}
-	_ = mygo.Shell.OpenPath(path)
+	go func() {
+		markDownloaded(path)
+		if runsAsProgram(path) {
+			mygo.Shell.ShowItemInFolder(path)
+			return
+		}
+		_ = mygo.Shell.OpenPath(path)
+	}()
 }
 
 var programExts = map[string]bool{

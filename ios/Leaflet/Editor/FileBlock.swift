@@ -18,6 +18,7 @@ struct FileBlock: View {
     @State private var starts: [Double] = []
     @State private var width: CGFloat = 0
     @ScaledMetric(relativeTo: .subheadline) private var control: CGFloat = 32
+    @Environment(\.palette) private var palette
 
     private var fileID: String { node.data?["file_id"]?.string ?? "" }
     private var name: String { node.data?["name"]?.string ?? L.cardFile }
@@ -67,7 +68,6 @@ struct FileBlock: View {
 
     var body: some View {
         let playback = FilePlayback.shared
-        let palette = BlockLook.palette
         VStack(alignment: .leading, spacing: audio ? 12 : 10) {
             if audio {
                 header(playback)
@@ -155,7 +155,6 @@ struct FileBlock: View {
     }
 
     private func header(_ playback: FilePlayback) -> some View {
-        let palette = BlockLook.palette
         let failed = playback.failed.contains(node.id)
         let on = playback.plays(node.id, in: editor?.players) && playback.playing
         return HStack(spacing: 10) {
@@ -207,7 +206,6 @@ struct FileBlock: View {
     }
 
     private func card(_ playback: FilePlayback) -> some View {
-        let palette = BlockLook.palette
         let playable = Self.media(kind) && !playback.failed.contains(node.id)
         let on = playback.plays(node.id, in: editor?.players) && playback.playing
         return HStack(spacing: 12) {
@@ -276,7 +274,7 @@ struct FileBlock: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(BlockLook.palette.icon)
+        .foregroundStyle(palette.icon)
         .accessibilityLabel(L.cardActions)
     }
 

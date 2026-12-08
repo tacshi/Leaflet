@@ -2,6 +2,7 @@ package editor
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/caelyreth/untie/geometry"
 	"github.com/egoist/mygo/ui"
@@ -14,7 +15,12 @@ type mathPiece struct {
 	color *ui.Color
 }
 
-var mathPieces sync.Map // *mathtex.Formula -> []mathPiece
+const maxMathPieces = 512
+
+var (
+	mathPieces      sync.Map // *mathtex.Formula -> []mathPiece
+	mathPiecesCount atomic.Int64
+)
 
 // piecesOf are a formula's shapes as paths to fill, its left edge on its
 // baseline at the origin.
@@ -52,7 +58,13 @@ func piecesOf(f *mathtex.Formula) []mathPiece {
 		}
 		out = append(out, piece)
 	}
-	mathPieces.Store(f, out)
+	if mathPiecesCount.Load() >= maxMathPieces {
+		mathPieces.Clear()
+		mathPiecesCount.Store(0)
+	}
+	if _, loaded := mathPieces.LoadOrStore(f, out); !loaded {
+		mathPiecesCount.Add(1)
+	}
 	return out
 }
 

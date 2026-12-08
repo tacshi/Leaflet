@@ -851,8 +851,6 @@ func (e *Editor) command(name string) bool {
 var emacsKeys = map[ui.Key]ui.Key{ui.KeyB: ui.KeyLeft, ui.KeyF: ui.KeyRight, ui.KeyP: ui.KeyUp, ui.KeyN: ui.KeyDown,
 	ui.KeyH: ui.KeyBackspace, ui.KeyD: ui.KeyDelete, ui.KeyJ: ui.KeyEnter}
 
-var killed string
-
 func (e *Editor) emacsKey(key ui.Key, shift bool) bool {
 	switch key {
 	case ui.KeyA:
@@ -866,14 +864,14 @@ func (e *Editor) emacsKey(key ui.Key, shift bool) bool {
 		}
 		e.Select(e.focus, e.focus)
 		if off := e.focus.Off; off < textLen(n) {
-			killed = string([]rune(n.Delta().Plain())[off:])
+			e.killed = string([]rune(n.Delta().Plain())[off:])
 			e.Select(e.focus, Pos{n.ID, textLen(n)})
 			e.Backspace(false)
 		} else {
 			e.Delete(false)
 		}
 	case ui.KeyY:
-		e.insertInline(killed, "")
+		e.insertInline(e.killed, "")
 	case ui.KeyL:
 		e.reveal = e.focus.ID
 	default:

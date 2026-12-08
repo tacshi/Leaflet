@@ -217,4 +217,52 @@ struct AppTests {
         #expect(PlatformBridge.label(of: .unknown("iPad99,1")) == "iPad")
         #expect(!PlatformBridge.label(of: DeviceKit.Device.current).isEmpty)
     }
+
+    @Test func remountingSamePageReusesHeldModelWithoutLeaking() async throws {
+        let host = try PageTests.Host()
+        let page = try await host.core.client.createPage(NewPage(title: "Notes"))
+        let scene = SceneModel()
+        scene.open(page.id)
+        let m1 = PageModel(id: page.id, app: host)
+        await m1.open()
+        scene.release(m1)
+        let reused = scene.takeHeld(for: page.id)
+        #expect(reused === m1)
+        #expect(scene.takeHeld(for: page.id) == nil)
+
+        // Attaching a distinct model closes any lingering held model.
+        scene.release(m1)
+        let m2 = PageModel(id: page.id, app: host)
+        await m2.open()
+        scene.attach(m2)
+        for _ in 0..<100 where !m1.closed { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(m1.closed)
+        await m2.close()
+    }
+
+    @Test func downloadsCancelsWhileQueuedBehindActiveTransfers() async throws {
+        let downloads = Downloads(most: 1)
+        let gate = AsyncStream<Void>.makeStream()
+        let active = Task {
+            try await downloads.run {
+                for await _ in gate.stream {}
+            }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        let queued = Task {
+            try await downloads.run { 42 }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        queued.cancel()
+        do {
+            _ = try await queued.value
+            Issue.record("queued download should have thrown CancellationError")
+        } catch is CancellationError {
+            // expected
+        }
+        gate.continuation.finish()
+        try await active.value
+        let after = try await downloads.run { 99 }
+        #expect(after == 99)
+    }
 }

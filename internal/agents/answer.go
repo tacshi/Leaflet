@@ -100,3 +100,269 @@ func blankStrings(md string, values map[string]bool) string {
 	}
 	return b.String() + md[last:]
 }
+
+// defangedLinks removes clickable web links and images in md whose URLs this
+// guarded run may not write or load, preventing chat/comment exfiltration.
+func (x *Executor) defangedLinks(md string) string {
+	if !x.Guarded() {
+		return md
+	}
+	x.begin()
+	var out strings.Builder
+	var fenceChar byte
+	var fenceLen int
+	for line := range strings.Lines(md) {
+		trimmed := strings.TrimLeft(line, " \t")
+		if fenceLen > 0 {
+			if isClosingFence(trimmed, fenceChar, fenceLen) {
+				fenceLen = 0
+			}
+			out.WriteString(line)
+			continue
+		}
+		if fc, fl, ok := openingFence(trimmed); ok {
+			fenceChar, fenceLen = fc, fl
+			out.WriteString(line)
+			continue
+		}
+		out.WriteString(x.defangInline(line))
+	}
+	return out.String()
+}
+
+func openingFence(trimmed string) (byte, int, bool) {
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return 0, 0, false
+	}
+	c := trimmed[0]
+	n := 0
+	for n < len(trimmed) && trimmed[n] == c {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	if c == '`' && strings.ContainsRune(trimmed[n:], '`') {
+		return 0, 0, false
+	}
+	return c, n, true
+}
+
+func isClosingFence(trimmed string, c byte, minLen int) bool {
+	n := 0
+	for n < len(trimmed) && trimmed[n] == c {
+		n++
+	}
+	if n < minLen {
+		return false
+	}
+	return strings.TrimSpace(trimmed[n:]) == ""
+}
+
+func (x *Executor) defangInline(s string) string {
+	var b strings.Builder
+	changed := false
+	last := 0
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '\\':
+			i += 2
+		case '`':
+			n := 0
+			for i+n < len(s) && s[i+n] == '`' {
+				n++
+			}
+			end := i + n
+			found := false
+			for end < len(s) {
+				if s[end] == '`' {
+					m := 0
+					for end+m < len(s) && s[end+m] == '`' {
+						m++
+					}
+					end += m
+					if m == n {
+						found = true
+						break
+					}
+					continue
+				}
+				end++
+			}
+			if found {
+				i = end
+			} else {
+				i += n
+			}
+		case '<':
+			if end := strings.IndexByte(s[i+1:], '>'); end > 0 {
+				raw := s[i+1 : i+1+end]
+				if !strings.ContainsAny(raw, " \t\r\n<>") {
+					if u := canonURL(raw); (strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")) && !x.given(u) {
+						b.WriteString(s[last:i])
+						changed = true
+						last, i = i+1+end+1, i+1+end+1
+						continue
+					}
+				}
+			}
+			i++
+		case '!', '[':
+			isImg := s[i] == '!'
+			start := i
+			if isImg {
+				if i+1 >= len(s) || s[i+1] != '[' {
+					i++
+					continue
+				}
+				start = i + 1
+			}
+			labelEnd, ok := scanBracket(s, start)
+			if !ok || labelEnd+1 >= len(s) || s[labelEnd+1] != '(' {
+				i++
+				continue
+			}
+			dest, closeParen, ok := scanLinkDest(s, labelEnd+1)
+			if !ok {
+				i++
+				continue
+			}
+			u := canonURL(unescapeMarkdownDest(dest))
+			if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+				allowed := x.given(u)
+				if isImg {
+					allowed = allowed && x.mayLoad(u)
+				}
+				if !allowed {
+					label := x.defangInline(s[start+1 : labelEnd])
+					b.WriteString(s[last:i])
+					b.WriteString(label)
+					changed = true
+					last, i = closeParen+1, closeParen+1
+					continue
+				}
+			}
+			i = closeParen + 1
+		default:
+			i++
+		}
+	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func scanBracket(s string, open int) (int, bool) {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func scanLinkDest(s string, open int) (string, int, bool) {
+	i := open + 1
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i >= len(s) {
+		return "", 0, false
+	}
+	var dest string
+	if s[i] == '<' {
+		start := i + 1
+		i++
+		for i < len(s) && s[i] != '>' && s[i] != '\n' {
+			if s[i] == '\\' && i+1 < len(s) {
+				i++
+			}
+			i++
+		}
+		if i >= len(s) || s[i] != '>' {
+			return "", 0, false
+		}
+		dest = s[start:i]
+		i++
+	} else {
+		start := i
+		parens := 0
+		for i < len(s) {
+			c := s[i]
+			if c == '\\' && i+1 < len(s) {
+				i += 2
+				continue
+			}
+			if c == '(' {
+				parens++
+			} else if c == ')' {
+				if parens == 0 {
+					break
+				}
+				parens--
+			} else if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				break
+			}
+			i++
+		}
+		dest = s[start:i]
+	}
+	for i < len(s) && s[i] != ')' {
+		if s[i] == '\\' && i+1 < len(s) {
+			i += 2
+			continue
+		}
+		if s[i] == '"' || s[i] == '\'' {
+			q := s[i]
+			i++
+			for i < len(s) && s[i] != q {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+			continue
+		}
+		if s[i] == '\n' {
+			return "", 0, false
+		}
+		i++
+	}
+	if i >= len(s) || s[i] != ')' {
+		return "", 0, false
+	}
+	return dest, i, true
+}
+
+func unescapeMarkdownDest(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isASCIIPunct(c byte) bool {
+	return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
+}

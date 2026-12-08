@@ -229,6 +229,12 @@ def signed(path):
 
 sys.exit("\n".join(f"not signed: {path}" for path in sys.argv[1:] if not signed(path)) or None)
 EOF
+	if command -v osslsigncode >/dev/null 2>&1; then
+		local f
+		for f in "$@"; do
+			osslsigncode verify -in "$f" >/dev/null || die "signature verification failed: $f"
+		done
+	fi
 }
 
 check_nsis() {
@@ -349,8 +355,14 @@ manifest_problems() {
 		rm -rf "$dir"
 		die "could not download the update manifests of the release $tag of $repo"
 	fi
+	if grep -q ' SHA256SUMS$' "$dir/assets"; then
+		gh release download "$tag" --repo "$repo" --pattern 'SHA256SUMS' --dir "$dir" >/dev/null || {
+			rm -rf "$dir"
+			die "could not download SHA256SUMS of the release $tag of $repo"
+		}
+	fi
 	python3 -I - "$dir" "https://github.com/$repo/releases/download/$tag/" "$@" <<'EOF' || status=$?
-import json, os, sys
+import json, os, re, sys
 from urllib.parse import unquote
 root, prefix, skip = sys.argv[1], sys.argv[2], set(sys.argv[3:])
 sizes = {}
@@ -359,6 +371,12 @@ with open(os.path.join(root, "assets"), encoding="utf-8") as f:
         size, _, name = line.rstrip("\n").partition(" ")
         if name:
             sizes[name] = int(size)
+sums_path = os.path.join(root, "SHA256SUMS")
+checksummed = None
+if os.path.exists(sums_path):
+    line_re = re.compile(r"^[0-9a-f]{64} [ *](.+)$")
+    with open(sums_path, encoding="utf-8") as f:
+        checksummed = {m[1] for m in (line_re.match(l.rstrip("\r")) for l in f.read().split("\n")) if m}
 for name in sorted(os.listdir(os.path.join(root, "manifests"))):
     if name in skip:
         continue
@@ -378,6 +396,8 @@ for name in sorted(os.listdir(os.path.join(root, "manifests"))):
             print(f"{name} names {file}, which the release does not have")
         elif sizes[file] != size:
             print(f"{name} names {file} of {size} bytes, and the release has one of {sizes[file]}")
+        elif checksummed is not None and file not in checksummed:
+            print(f"{name} names {file}, which SHA256SUMS does not list")
 EOF
 	rm -rf "$dir"
 	return "$status"
@@ -441,6 +461,9 @@ upload_release() {
 			fi
 		done
 		[[ -n "$found" ]] || die "SHA256SUMS lists $name, which is in none of the build's folders ($*)"
+		local actual
+		actual="$(shasum -a 256 "$found" | awk '{print $1}')"
+		[[ "$actual" == "$sum" ]] || die "SHA256SUMS mismatch for $name: got $actual, want $sum"
 		files+=("$found")
 	done <"$out/SHA256SUMS"
 	for dir in "$@"; do

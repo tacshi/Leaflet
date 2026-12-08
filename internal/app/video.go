@@ -168,12 +168,14 @@ func (a *App) playVideo(id string, v doc.Video) {
 	a.sitePlayers = true
 	a.playAlone(id, "")
 	page.OnAudibleChanged(func(audible bool) {
-		if audible && a.videos[id] == wv {
-			a.playAlone(id, "")
-			if a.win != nil {
-				a.win.Invalidate()
-			}
+		if !audible {
+			return
 		}
+		a.update(func() {
+			if a.videos[id] == wv {
+				a.playAlone(id, "")
+			}
+		})
 	})
 }
 
@@ -238,12 +240,14 @@ func (a *App) playFile(n *doc.Node, at int) {
 	delete(a.fileFailed, id)
 	a.playAlone(id, "")
 	page.OnAudibleChanged(func(audible bool) {
-		if audible && a.videos[id] == wv {
-			a.playAlone(id, "")
-			if a.win != nil {
-				a.win.Invalidate()
-			}
+		if !audible {
+			return
 		}
+		a.update(func() {
+			if a.videos[id] == wv {
+				a.playAlone(id, "")
+			}
+		})
 	})
 	a.watchPlayer(id, wv, kind == doc.FileAudio)
 }

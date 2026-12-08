@@ -27,7 +27,9 @@ import (
 
 const FirstMigration = "20261025000000"
 
-var ProjectName = "Leaflet"
+const DefaultProjectName = "Leaflet"
+
+var ProjectName = DefaultProjectName
 
 const DevProjectName = "Leaflet-dev"
 
@@ -43,7 +45,7 @@ var Functions = []string{"account"}
 
 var Retired = []string{"agent", "providers", "stt"}
 
-const FunctionsVersion = 21
+const FunctionsVersion = 22
 
 const hashSecret = "LEAFLET_FUNCTIONS_"
 
@@ -136,6 +138,11 @@ func functionFiles(slug string) ([]supabaseapi.File, error) {
 		if name == entry || strings.HasSuffix(name, "_test.ts") {
 			continue
 		}
+		if err := add(name); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range []string{"functions/deno.json", "functions/deno.lock"} {
 		if err := add(name); err != nil {
 			return nil, err
 		}

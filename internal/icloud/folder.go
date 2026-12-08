@@ -55,8 +55,9 @@ func Available() bool {
 }
 
 type Folder struct {
-	Root string
-	Temp string
+	Root          string
+	Temp          string
+	StartDownload func(path string) error
 }
 
 var (
@@ -388,10 +389,14 @@ func (s *sized) Read(p []byte) (int, error) {
 func (s *sized) Close() error { return s.file.Close() }
 
 func (f Folder) download(path string) error {
-	if StartDownload == nil {
+	fn := f.StartDownload
+	if fn == nil {
+		fn = StartDownload
+	}
+	if fn == nil {
 		return fmt.Errorf("%w: the app can't ask iCloud for the file", ErrNotReady)
 	}
-	if err := StartDownload(path); err != nil {
+	if err := fn(path); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotReady, err)
 	}
 	return ErrNotReady

@@ -48,19 +48,27 @@ type Page struct {
 }
 
 func Open(st *store.Store, id string, opt Options) (*Page, *doc.Content) {
-	row, written, _ := st.StoredContent(id)
-	content, err := doc.Decode(row)
-	unreadable := err != nil
-	if unreadable {
+	row, written, err := st.StoredContent(id)
+	var content *doc.Content
+	unreadable := false
+	if err != nil && !store.IsNotFound(err) {
+		unreadable = true
 		log.Printf("page %s: %v", id, err)
 		content = doc.Empty()
+	} else {
+		content, err = doc.Decode(row)
+		if err != nil {
+			unreadable = true
+			log.Printf("page %s: %v", id, err)
+			content = doc.Empty()
+		}
 	}
-	stored := content.Encode()
 	content.RefreshPageMentions(func(id string) (string, bool) {
 		p, err := st.Page(id)
 		return p.DisplayTitle(), err == nil
 	})
-	p := &Page{ID: id, st: st, opt: opt, loaded: content.Copy(), stored: stored, row: row, written: written, unreadable: unreadable}
+	stored := content.Encode()
+	p := &Page{ID: id, st: st, opt: opt, loaded: content.Copy(), stored: stored, row: row, written: written, unreadable: unreadable, readOnly: unreadable}
 	return p, content
 }
 
@@ -255,7 +263,7 @@ func (p *Page) External() {
 			}
 		}
 		p.ed.Replace(merged)
-		p.loaded, p.stored, p.row, p.written = nil, encoded, row, written
+		p.loaded, p.stored, p.row, p.written = merged.Copy(), encoded, row, written
 		p.Edited()
 		return
 	}

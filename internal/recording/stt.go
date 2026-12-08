@@ -39,6 +39,22 @@ func TranscribeEndpoint(ctx context.Context, baseURL, model string, wav io.Reade
 	return transcribeEndpoint(ctx, baseURL, model, wav, size, "recording.wav", transcribeWait(size), apiKey, language)
 }
 
+var sttHTTPClient = func() *http.Client {
+	tr := http.DefaultTransport
+	if t, ok := tr.(*http.Transport); ok {
+		t = t.Clone()
+		t.ResponseHeaderTimeout = 5 * time.Minute
+		t.IdleConnTimeout = 90 * time.Second
+		tr = t
+	}
+	return &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("redirects are not allowed")
+		},
+	}
+}()
+
 func transcribeEndpoint(ctx context.Context, baseURL, model string, wav io.Reader, size int64, name string, wait time.Duration, apiKey, language string) ([]store.Segment, error) {
 	fields := [][2]string{{"model", model}, {"response_format", "verbose_json"}}
 	if language != "auto" && language != "" && !strings.Contains(language, "-") {
@@ -53,7 +69,7 @@ func transcribeEndpoint(ctx context.Context, baseURL, model string, wav io.Reade
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := sttHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +333,7 @@ func polled(ctx context.Context, pause time.Duration, get func() error) error {
 
 func sonioxDo(req *http.Request, key string, out any) error {
 	req.Header.Set("Authorization", "Bearer "+key)
-	res, err := http.DefaultClient.Do(req)
+	res, err := sttHTTPClient.Do(req)
 	if err != nil {
 		return transientError{err}
 	}
@@ -344,7 +360,7 @@ func TestSonioxKey(ctx context.Context, key string) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(key))
-	res, err := http.DefaultClient.Do(req)
+	res, err := sttHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

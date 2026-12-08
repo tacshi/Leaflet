@@ -419,12 +419,20 @@ func (g *ChatGPT) token(ctx context.Context) (string, error) {
 	}
 	g.mu.Lock()
 	g.access, g.expires = t.AccessToken, time.Now().Add(time.Duration(t.ExpiresIn)*time.Second)
+	changed := false
 	if t.RefreshToken != "" {
 		g.acct.RefreshToken = t.RefreshToken
+		changed = true
+	}
+	if t.IDToken != "" {
+		g.acct.IDToken = t.IDToken
+		changed = true
+	}
+	if changed {
 		acct = g.acct
 	}
 	g.mu.Unlock()
-	if t.RefreshToken != "" && g.OnRefresh != nil {
+	if changed && g.OnRefresh != nil {
 		g.OnRefresh(acct)
 	}
 	return t.AccessToken, nil

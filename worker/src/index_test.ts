@@ -167,3 +167,32 @@ Deno.test("token exchanges are rate limited by address", async () => {
     assertEquals(keys, ["203.0.113.7", "203.0.113.7"]);
   });
 });
+
+Deno.test("IPv6 addresses normalize to /64, oversized bodies are rejected, and refuse sets no-store", async () => {
+  await withSupabase(async (env) => {
+    const keys: string[] = [];
+    const limit: RateLimit = {
+      limit: ({ key }) => {
+        keys.push(key);
+        return Promise.resolve({ success: true });
+      },
+    };
+    const r1 = post({ grant_type: "refresh_token", client_id: "leaflet-app", refresh_token: "r" });
+    r1.headers.set("CF-Connecting-IP", "2001:db8:abcd:1::42");
+    assertEquals((await worker.fetch(r1, { ...env, TOKEN_LIMIT: limit })).status, 200);
+    const r2 = post({ grant_type: "refresh_token", client_id: "leaflet-app", refresh_token: "r" });
+    r2.headers.set("CF-Connecting-IP", "2001:0db8:abcd:0001:ffff::99");
+    assertEquals((await worker.fetch(r2, { ...env, TOKEN_LIMIT: limit })).status, 200);
+    assertEquals(keys, ["2001:0db8:abcd:0001::/64", "2001:0db8:abcd:0001::/64"]);
+
+    const big = new Request(`${ORIGIN}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "a=".concat("x".repeat(20_000)),
+    });
+    const res = await worker.fetch(big, env);
+    assertEquals(res.status, 413);
+    assertEquals(res.headers.get("cache-control"), "no-store");
+    await res.body?.cancel();
+  });
+});

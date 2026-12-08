@@ -2,6 +2,7 @@ package editor
 
 import (
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -61,15 +62,27 @@ func codeSpans(code, language string, font ui.Font, pal *theme.Palette) []ui.Spa
 	return out
 }
 
-var codeThemes = map[*theme.Palette]*codeeditor.Theme{}
+var (
+	codeThemesMu sync.RWMutex
+	codeThemes   = map[*theme.Palette]*codeeditor.Theme{}
+)
 
 func CodeTheme(pal *theme.Palette) *codeeditor.Theme {
-	if ct, ok := codeThemes[pal]; ok {
+	codeThemesMu.RLock()
+	ct, ok := codeThemes[pal]
+	codeThemesMu.RUnlock()
+	if ok {
 		return ct
 	}
-	ct := codeeditor.DefaultTheme(&ui.Theme{Dark: pal.Dark, Background: pal.Code, Text: pal.Text,
+	ct = codeeditor.DefaultTheme(&ui.Theme{Dark: pal.Dark, Background: pal.Code, Text: pal.Text,
 		TextMuted: pal.TextMuted, Selection: pal.Selection, Accent: pal.Accent, Border: pal.Border})
+	codeThemesMu.Lock()
+	if existing, ok := codeThemes[pal]; ok {
+		codeThemesMu.Unlock()
+		return existing
+	}
 	codeThemes[pal] = ct
+	codeThemesMu.Unlock()
 	return ct
 }
 

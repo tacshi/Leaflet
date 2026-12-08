@@ -455,17 +455,20 @@ func (r *Controller) Start(pageID string, stt store.SttSettings, online bool, in
 	if transcribe {
 		provider, mdl = stt.Provider, model(stt)
 	}
-	rec, err := r.st.CreateRecording(pageID, blockID, provider, mdl, path, stt.Language)
-	if err != nil {
-		_ = wav.Close()
-		_ = os.Remove(path)
+	if err := r.capture(wav, stt, transcribe, State{PageID: pageID, BlockID: blockID}); err != nil {
 		return err
 	}
+	rec, err := r.st.CreateRecording(pageID, blockID, provider, mdl, path, stt.Language)
+	if err != nil {
+		r.cancelStart(true)
+		return err
+	}
+	r.State.ID = rec.ID
+	r.hold(rec.ID)
 	insert(&doc.Node{ID: blockID, Type: "recording", Data: map[string]any{
 		"recording_id": rec.ID, "title": locales.RecBlockTitle(time.Now()), "duration_ms": 0,
 	}})
-	r.hold(rec.ID)
-	return r.capture(wav, stt, transcribe, State{PageID: pageID, BlockID: blockID, ID: rec.ID})
+	return nil
 }
 
 func (r *Controller) Test(stt store.SttSettings, online bool, d time.Duration, done func(text string, err error)) error {
@@ -549,13 +552,34 @@ func (r *Controller) capture(wav *WavWriter, stt store.SttSettings, transcribe b
 		Recovered: func() { r.recovered(session) },
 	})
 	if err != nil {
-		r.abort()
+		r.cancelStart(true)
 		return err
 	}
 	r.mu.Lock()
 	r.mic = m
 	r.mu.Unlock()
 	return nil
+}
+
+func (r *Controller) cancelStart(removeWav bool) {
+	r.mu.Lock()
+	m, wav, stream := r.mic, r.wav, r.stream
+	r.mic, r.wav, r.stream, r.test, r.testFor = nil, nil, nil, nil, 0
+	r.session, r.connecting, r.early, r.earlyLen = "", false, nil, 0
+	r.mu.Unlock()
+	if m != nil {
+		m.Close()
+	}
+	if stream != nil {
+		stream.Close()
+	}
+	if wav != nil {
+		_ = wav.Close()
+		if removeWav {
+			_ = os.Remove(wav.Path)
+		}
+	}
+	r.State = State{}
 }
 
 func (r *Controller) failed(session, msg string) {

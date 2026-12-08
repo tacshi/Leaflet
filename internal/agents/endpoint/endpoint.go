@@ -25,6 +25,8 @@ func SameOrigin(a, b string) bool {
 	return origin(a) != "" && origin(a) == origin(b)
 }
 
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
 func IsLocal(baseURL string) bool {
 	u, err := url.Parse(baseURL)
 	if err != nil {
@@ -39,5 +41,5 @@ func IsLocal(baseURL string) bool {
 		return false
 	}
 	ip = ip.Unmap()
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnatPrefix.Contains(ip)
 }

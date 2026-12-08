@@ -8,9 +8,9 @@ struct TimedRow<Content: View>: View {
     var style = TimeStyle.caption
     let play: () -> Void
     @ViewBuilder let content: Content
+    @Environment(\.palette) private var palette
 
     var body: some View {
-        let palette = BlockLook.palette
         Button(action: play) {
             HStack(alignment: .firstTextBaseline, spacing: style.spacing) {
                 ZStack(alignment: .leading) {
@@ -40,8 +40,10 @@ struct TimeStyle {
 
     /// The font of a transcript's lines in a card, a little smaller than the
     /// page's text, as large as the person reads text (`scale`).
-    @MainActor static func lineFont(_ scale: CGFloat) -> Font {
-        .system(size: (BlockLook.textSize - 2) * scale)
+    @MainActor static func lineFont(
+        _ scale: CGFloat, textSize: CGFloat = BlockLook.defaultTextSize
+    ) -> Font {
+        .system(size: (textSize - 2) * scale)
     }
 
     func indent(_ widest: String) -> CGFloat {
@@ -55,9 +57,9 @@ struct FoldButton: View {
     @Binding var open: Bool
     let count: Int
     let indent: CGFloat
+    @Environment(\.palette) private var palette
 
     var body: some View {
-        let palette = BlockLook.palette
         Button {
             open.toggle()
         } label: {
@@ -81,6 +83,7 @@ struct RollingLines<Row: View>: View {
     let spacing: CGFloat
     @ViewBuilder let row: (Int) -> Row
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.blockTextSize) private var textSize
     /// How much larger than at the default text size the person reads text.
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
@@ -98,7 +101,7 @@ struct RollingLines<Row: View>: View {
             .scrollDisabled(true)
             .scrollIndicators(.hidden)
             // As many lines whatever size the text is.
-            .frame(height: BlockLook.textSize * 11 * scale)
+            .frame(height: textSize * 11 * scale)
             .mask {
                 LinearGradient(
                     stops: [
@@ -143,9 +146,9 @@ struct NotesPanel: View {
     var follow: ((CGFloat) -> Void)?
     var look = Look.panel
     @State private var open = false
+    @Environment(\.palette) private var palette
 
     var body: some View {
-        let palette = BlockLook.palette
         let widest =
             lines.compactMap(\.time).max { $0.count < $1.count }
             .map { String($0.map { $0.isNumber ? "0" : $0 }) } ?? "0:00"
@@ -197,9 +200,10 @@ private struct NoteRow: View {
     let look: NotesPanel.Look
     let play: (Int) -> Void
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    @Environment(\.palette) private var palette
+    @Environment(\.blockTextSize) private var textSize
 
     var body: some View {
-        let palette = BlockLook.palette
         let current = clock?.line == index
         Group {
             if let time = line.time, line.at >= 0 {
@@ -223,7 +227,7 @@ private struct NoteRow: View {
         }
         .font(
             look.inCard
-                ? TimeStyle.lineFont(scale) : Fonts.pageText(size: BlockLook.textSize)
+                ? TimeStyle.lineFont(scale, textSize: textSize) : Fonts.pageText(size: textSize)
         )
         .foregroundStyle(palette.text)
         .padding(.horizontal, look.inCard ? TimeStyle.lineInset : 0)
@@ -241,7 +245,7 @@ private struct NoteRow: View {
             if look == .card(speakers: true), let speaker = line.speaker, !speaker.isEmpty {
                 Text(speaker)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(BlockLook.palette.textMuted)
+                    .foregroundStyle(palette.textMuted)
             }
             Text(text(line.parts, links: links))
                 .multilineTextAlignment(.leading)
@@ -255,7 +259,7 @@ private struct NoteRow: View {
         for p in parts {
             var run = AttributedString(p.text)
             if p.at >= 0 {
-                run.foregroundColor = BlockLook.palette.accent
+                run.foregroundColor = palette.accent
                 if links { run.link = URL(string: "\(Self.seekScheme)://\(p.at)") }
             }
             out += run

@@ -329,7 +329,32 @@ func windowsQuote(s string) string {
 	if s != "" && !strings.ContainsAny(s, " '\"$`&|<>()[]{}^;,=!%@#~+\t") {
 		return s
 	}
-	return `"` + s + `"`
+	var b strings.Builder
+	b.WriteByte('"')
+	slashes := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			slashes++
+		case '"':
+			for range slashes*2 + 1 {
+				b.WriteByte('\\')
+			}
+			b.WriteByte('"')
+			slashes = 0
+		default:
+			for range slashes {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(s[i])
+			slashes = 0
+		}
+	}
+	for range slashes * 2 {
+		b.WriteByte('\\')
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func shellQuote(s string) string {

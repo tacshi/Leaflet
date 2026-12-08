@@ -20,7 +20,7 @@ check:
 	gosec -quiet -tests -exclude-generated ./...
 
 ios-check: ios-project
-	@for tool in swiftlint osv-scanner mobsfscan semgrep; do \
+	@for tool in swiftlint osv-scanner mobsfscan; do \
 		command -v $$tool >/dev/null || { echo "ios-check needs $$tool on PATH" >&2; exit 1; }; \
 	done
 	cd ios && find Leaflet Shared Widgets LeafletTests ../speech -name '*.swift' -not -path '*/Generated/*' \

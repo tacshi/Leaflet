@@ -22,6 +22,15 @@ const MaxUploads = 100
 type upload struct {
 	path, alt string
 	position  any
+	file      *os.File
+}
+
+func closeUploads(files []upload) {
+	for _, u := range files {
+		if u.file != nil {
+			_ = u.file.Close()
+		}
+	}
 }
 
 // uploadFiles adds files on this computer to a page, as the app's Upload
@@ -52,6 +61,7 @@ func (t *pageTools) uploadFiles(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer closeUploads(files)
 	var added []store.File
 	out, err := t.onPage("upload_files", args, func(x *agents.Executor) map[string]any {
 		return agents.ToolAnswer(placeUploads(x, st, p.ID, files, &added))
@@ -84,7 +94,13 @@ func placeUploads(x *agents.Executor, st *store.Store, pageID string, files []up
 		at[i] = &pos
 	}
 	for _, u := range files[len(*added):] {
-		f, err := st.AddFile(u.path, "", pageID, mime.TypeByExtension(strings.ToLower(filepath.Ext(u.path))))
+		var f store.File
+		var err error
+		if u.file != nil {
+			f, err = st.AddFileFrom(filepath.Base(u.path), u.file, "", pageID, mime.TypeByExtension(strings.ToLower(filepath.Ext(u.path))))
+		} else {
+			f, err = st.AddFile(u.path, "", pageID, mime.TypeByExtension(strings.ToLower(filepath.Ext(u.path))))
+		}
 		if err != nil {
 			return nil, toolErr("Could not copy " + u.path + ": " + err.Error())
 		}
@@ -124,6 +140,12 @@ func (t *pageTools) uploads(raw any) ([]upload, error) {
 		return nil, toolErr(fmt.Sprintf("At most %d files a call.", MaxUploads))
 	}
 	out := make([]upload, len(list))
+	okAll := false
+	defer func() {
+		if !okAll {
+			closeUploads(out)
+		}
+	}()
 	for i, v := range list {
 		var u upload
 		switch v := v.(type) {
@@ -136,37 +158,36 @@ func (t *pageTools) uploads(raw any) ([]upload, error) {
 		default:
 			return nil, toolErr(fmt.Sprintf("files[%d] must be an object with the file's path.", i))
 		}
-		path, err := localFile(u.path)
+		path, real, f, err := openLocalFile(u.path)
 		if err != nil {
 			return nil, err
 		}
 		if t.app {
-			real, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				return nil, toolErr("Could not open " + path + ": " + err.Error())
-			}
 			if !mediaFile(path) || !mediaFile(real) {
+				_ = f.Close()
 				return nil, toolErr(filepath.Base(path) + " is not a picture, an audio or video file, or a PDF, the files an agent adds. The user can add it themselves, in the app.")
 			}
 		}
 		u.path = path
+		u.file = f
 		out[i] = u
 	}
+	okAll = true
 	return out, nil
 }
 
-// localFile is the file at path, an absolute path, one starting with ~/, or a
-// file:// URL: a file, not a folder.
-func localFile(path string) (string, error) {
+// openLocalFile opens and validates the file at path, an absolute path, one
+// starting with ~/, or a file:// URL: a regular file on this computer, not a folder.
+func openLocalFile(path string) (string, string, *os.File, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return "", toolErr("Each file needs its path.")
+		return "", "", nil, toolErr("Each file needs its path.")
 	}
 	windows := runtime.GOOS == "windows"
 	if strings.HasPrefix(strings.ToLower(path), "file://") {
 		p, err := fileURLPath(path, windows)
 		if err != nil {
-			return "", err
+			return "", "", nil, err
 		}
 		path = p
 	}
@@ -174,29 +195,52 @@ func localFile(path string) (string, error) {
 	if home {
 		dir, err := os.UserHomeDir()
 		if err != nil {
-			return "", err
+			return "", "", nil, err
 		}
 		path = filepath.Join(dir, rest)
 	}
 	if !filepath.IsAbs(path) {
-		return "", toolErr(path + " is not an absolute path: give the file's whole path.")
+		return "", "", nil, toolErr(path + " is not an absolute path: give the file's whole path.")
 	}
 	if !home && !onThisComputer(path, windows) {
-		return "", toolErr(path + " is not on this computer's own drives: Leaflet adds files from them only.")
+		return "", "", nil, toolErr(path + " is not on this computer's own drives: Leaflet adds files from them only.")
 	}
 	path = filepath.Clean(path)
-	info, err := os.Stat(path)
-	switch {
-	case os.IsNotExist(err):
-		return "", toolErr("No file at " + path + ".")
-	case err != nil:
-		return "", toolErr("Could not open " + path + ": " + err.Error())
-	case info.IsDir():
-		return "", toolErr(path + " is a folder: give the files in it, each with its path.")
-	case !info.Mode().IsRegular():
-		return "", toolErr(path + " is not a file.")
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return "", "", nil, toolErr("No file at " + path + ".")
+	} else if err != nil {
+		return "", "", nil, toolErr("Could not open " + path + ": " + err.Error())
 	}
-	return path, nil
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", "", nil, toolErr("No file at " + path + ".")
+		}
+		return "", "", nil, toolErr("Could not open " + path + ": " + err.Error())
+	}
+	if !onThisComputer(real, windows) {
+		return "", "", nil, toolErr(path + " is not on this computer's own drives: Leaflet adds files from them only.")
+	}
+	f, err := os.Open(real) // #nosec G304
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", "", nil, toolErr("No file at " + path + ".")
+		}
+		return "", "", nil, toolErr("Could not open " + path + ": " + err.Error())
+	}
+	info, err := f.Stat()
+	switch {
+	case err != nil:
+		_ = f.Close()
+		return "", "", nil, toolErr("Could not open " + path + ": " + err.Error())
+	case info.IsDir():
+		_ = f.Close()
+		return "", "", nil, toolErr(path + " is a folder: give the files in it, each with its path.")
+	case !info.Mode().IsRegular():
+		_ = f.Close()
+		return "", "", nil, toolErr(path + " is not a file.")
+	}
+	return path, real, f, nil
 }
 
 func fileURLPath(raw string, windows bool) (string, error) {

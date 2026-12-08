@@ -89,13 +89,18 @@ var Accents = []struct {
 	{"Graphite", ui.Hex("#525866"), ui.Hex("#6E7583")},
 }
 
-var look struct {
-	sepia  bool
-	accent string
-}
+var (
+	lookMu sync.RWMutex
+	look   struct {
+		sepia  bool
+		accent string
+	}
+)
 
 func Look(isSepia bool, accent string) {
+	lookMu.Lock()
 	look.sepia, look.accent = isSepia, accent
+	lookMu.Unlock()
 }
 
 func Accent(name string, isDark bool, system ui.Color) (ui.Color, bool) {
@@ -126,18 +131,33 @@ type paletteKey struct {
 	accent      ui.Color
 }
 
-var palettes = map[paletteKey]*Palette{}
+var (
+	palettesMu sync.RWMutex
+	palettes   = map[paletteKey]*Palette{}
+)
 
 func Of(c *ui.Context) *Palette {
 	isDark := c.Theme().Dark
-	accent, _ := Accent(look.accent, isDark, c.Preferences().Accent)
-	k := paletteKey{isDark, look.sepia && !isDark, accent}
-	if p, ok := palettes[k]; ok {
+	lookMu.RLock()
+	accentName, sepia := look.accent, look.sepia
+	lookMu.RUnlock()
+	accent, _ := Accent(accentName, isDark, c.Preferences().Accent)
+	k := paletteKey{isDark, sepia && !isDark, accent}
+	palettesMu.RLock()
+	p, ok := palettes[k]
+	palettesMu.RUnlock()
+	if ok {
 		return p
 	}
-	p := made(isDark, k.sepia, accent)
-	palettes[k] = &p
-	return &p
+	built := made(isDark, k.sepia, accent)
+	palettesMu.Lock()
+	if existing, ok := palettes[k]; ok {
+		palettesMu.Unlock()
+		return existing
+	}
+	palettes[k] = &built
+	palettesMu.Unlock()
+	return &built
 }
 
 func For(isDark bool) *Palette {
@@ -208,33 +228,48 @@ func Apply(c *ui.Context) {
 	c.SetTheme(&t)
 }
 
-var pageFonts struct {
-	latin, chinese, japanese, code string
-	chosen                         int
-}
+var (
+	pageFontsMu sync.RWMutex
+	pageFonts   struct {
+		latin, chinese, japanese, code string
+		chosen                         int
+	}
+)
 
 func SetFonts(latin, chinese, japanese, code string) {
+	pageFontsMu.Lock()
 	pageFonts.latin, pageFonts.chinese, pageFonts.japanese, pageFonts.code = latin, chinese, japanese, code
 	pageFonts.chosen++
+	pageFontsMu.Unlock()
 }
 
-func FontsChosen() int { return pageFonts.chosen }
+func FontsChosen() int {
+	pageFontsMu.RLock()
+	defer pageFontsMu.RUnlock()
+	return pageFonts.chosen
+}
 
 func PageFamily(text string) string {
-	return family(pageFonts.latin, PageFont, text)
+	pageFontsMu.RLock()
+	latin, chinese, japanese := pageFonts.latin, pageFonts.chinese, pageFonts.japanese
+	pageFontsMu.RUnlock()
+	return familyWith(latin, PageFont, chinese, japanese, text)
 }
 
 func CodeFamily(text string) string {
-	return family(pageFonts.code, "monospace", text)
+	pageFontsMu.RLock()
+	code, chinese, japanese := pageFonts.code, pageFonts.chinese, pageFonts.japanese
+	pageFontsMu.RUnlock()
+	return familyWith(code, "monospace", chinese, japanese, text)
 }
 
-func family(first, fallback, text string) string {
+func familyWith(first, fallback, chinese, japanese, text string) string {
 	if first == "" {
 		first = fallback
 	}
-	cjk := pageFonts.chinese
+	cjk := chinese
 	if hasKana(text) {
-		cjk = pageFonts.japanese
+		cjk = japanese
 	}
 	if cjk == "" {
 		return first

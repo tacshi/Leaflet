@@ -12,5 +12,8 @@ final class ScratchCore: Sendable {
         client = try CoreClient.open(dataDir: dir, iCloudRoot: nil, locale: "en")
     }
 
-    deinit { try? FileManager.default.removeItem(at: dir) }
+    deinit {
+        client.close()
+        try? FileManager.default.removeItem(at: dir)
+    }
 }

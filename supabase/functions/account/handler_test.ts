@@ -79,3 +79,21 @@ Deno.test("an account deletion that fails part way leaves the account, and runs 
   assertEquals([...p.objects.recordings.keys()], kept);
   assertEquals([p.objects.files.size, p.objects.images.size], [0, 0]);
 });
+
+Deno.test("an account deletion removes storage objects queued in purged_objects", async () => {
+  const p = new Project();
+  p.user(ANN, "ann-token");
+  p.tables.spaces = [{ id: "ann-space", owner_id: ANN }];
+  p.tables.purged_objects = [
+    { bucket_id: "files", name: "other-space/file-1/a.txt", owner_id: ANN },
+    { bucket_id: "images", name: "ann-space/page-1/img.png", owner_id: ANN },
+  ];
+  p.objects.files = new Map([["other-space/file-1/a.txt", new Uint8Array(1)]]);
+  p.objects.images = new Map([["ann-space/page-1/img.png", new Uint8Array(1)]]);
+  p.rpcs.release_kept_recordings = () => new Whole([]);
+  const res = await handle(p.request("ann-token", { action: "delete" }), p.clients());
+  assertEquals([res.status, await res.json()], [200, { ok: true }]);
+  assertEquals(res.headers.get("access-control-allow-origin"), null);
+  assertEquals([p.objects.files.size, p.objects.images.size], [0, 0]);
+  assertEquals(p.deletedUsers, [ANN]);
+});

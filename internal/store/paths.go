@@ -61,10 +61,14 @@ func copyFile(from, to string) (int64, error) {
 		return 0, err
 	}
 	defer func() { _ = in.Close() }()
+	return copyFrom(in, to)
+}
+
+func copyFrom(r io.Reader, to string) (int64, error) {
 	var n int64
-	err = writeTo(to, func(w io.Writer) error {
+	err := writeTo(to, func(w io.Writer) error {
 		var err error
-		n, err = io.Copy(w, in)
+		n, err = io.Copy(w, r)
 		return err
 	})
 	return n, err

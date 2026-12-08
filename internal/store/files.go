@@ -209,11 +209,20 @@ func rekeyUpload(tx *sql.Tx, f File) error {
 }
 
 func (s *Store) AddFile(source, folderID, pageID, mime string) (File, error) {
+	in, err := os.Open(source) // #nosec G304
+	if err != nil {
+		return File{}, err
+	}
+	defer func() { _ = in.Close() }()
+	return s.AddFileFrom(source, in, folderID, pageID, mime)
+}
+
+func (s *Store) AddFileFrom(sourceName string, r io.Reader, folderID, pageID, mime string) (File, error) {
 	id := doc.NewRowID()
-	name := fileName(source)
+	name := fileName(sourceName)
 	dir := filepath.Join(s.Dir, "files", id)
 	local := filepath.Join(dir, name)
-	size, err := copyFile(source, local)
+	size, err := copyFrom(r, local)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return File{}, err

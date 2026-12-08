@@ -1010,6 +1010,7 @@ func (a *App) pubHandler(p *pubLink) http.Handler {
 				refuse(http.StatusNotFound)
 				return
 			}
+			h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 			if f.typ != "" {
 				h.Set("Content-Type", f.typ)
 			}
@@ -1043,7 +1044,8 @@ func (a *App) pubComment(p *pubLink, w http.ResponseWriter, r *http.Request) {
 	host := p.host
 	p.mu.Unlock()
 	origin, err := url.Parse(r.Header.Get("Origin"))
-	if err != nil || origin.Host == "" || origin.Host != r.Host && origin.Host != host {
+	validScheme := origin.Scheme == "https" || (origin.Scheme == "http" && (host == "" || origin.Host != host))
+	if err != nil || origin.Host == "" || !validScheme || (origin.Host != r.Host && (host == "" || origin.Host != host)) {
 		refuse(http.StatusForbidden, "origin "+r.Header.Get("Origin")+" is not "+r.Host)
 		return
 	}
@@ -1061,7 +1063,10 @@ func (a *App) pubComment(p *pubLink, w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "no name or text, or too long")
 		return
 	}
-	visitor := r.Header.Get("Cf-Connecting-Ip")
+	var visitor string
+	if host != "" {
+		visitor = r.Header.Get("Cf-Connecting-Ip")
+	}
 	if visitor == "" {
 		visitor, _, _ = net.SplitHostPort(r.RemoteAddr)
 	}

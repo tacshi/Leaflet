@@ -47,6 +47,7 @@ extension View {
 
 extension EnvironmentValues {
     @Entry var palette: Palette = Palette.palettes["Blue"]!["light"]!
+    @Entry var blockTextSize: CGFloat = 17
 }
 
 enum Fonts {

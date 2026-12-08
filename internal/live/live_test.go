@@ -439,3 +439,49 @@ func TestEditsStoredBetweenSavesAreMerged(t *testing.T) {
 		t.Errorf("stored %q", text)
 	}
 }
+
+func TestConsecutiveExternalUpdatesDoNotRestampOlderLocalEdits(t *testing.T) {
+	st, pg := openStore(t, para("p1", "initial A"), para("p2", "initial B"))
+	p, content := Open(st, pg.ID, Options{Post: func(func()) {}})
+	ed := &textEditor{c: content}
+	p.Attach(ed)
+
+	// User edits p1 locally (unsaved, dirty = true).
+	ed.typeIn("local edit A")
+	p.Edited()
+
+	// External #1 edits p2 at t1.
+	ext1 := st.Content(pg.ID)
+	ext1.Find("p2").SetDelta(doc.FromMarkdown("remote edit B"))
+	ext1 = ext1.Stamped(st.Content(pg.ID), doc.NowMs())
+	if _, _, err := st.SaveContent(pg.ID, ext1); err != nil {
+		t.Fatal(err)
+	}
+	p.External()
+
+	// External #2 edits p1 with a timestamp strictly newer than the user's edit.
+	newer := doc.NowMs() + 5000
+	ext2 := st.Content(pg.ID)
+	ext2.Find("p1").SetDelta(doc.FromMarkdown("newer remote A"))
+	ext2 = ext2.Stamped(st.Content(pg.ID), newer)
+	if _, _, err := st.SaveContent(pg.ID, ext2); err != nil {
+		t.Fatal(err)
+	}
+	p.External()
+
+	got := ed.c.Find("p1").Delta().Plain()
+	if got != "newer remote A" {
+		t.Errorf("p1 = %q, want %q (older local edit was re-stamped over newer external edit)", got, "newer remote A")
+	}
+}
+
+func TestOpenTreatsStoreErrorAsUnreadableReadOnly(t *testing.T) {
+	st, pg := openStore(t, para("p1", "kept"))
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := Open(st, pg.ID, Options{})
+	if !p.Unreadable() || !p.ReadOnly() {
+		t.Errorf("closed DB opened with unreadable=%v readOnly=%v, want true/true", p.Unreadable(), p.ReadOnly())
+	}
+}

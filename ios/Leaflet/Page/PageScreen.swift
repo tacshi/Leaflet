@@ -40,7 +40,7 @@ struct PageScreen: View {
                     createSubpage: { [app, pageID] in await app.createPage(parentID: pageID) },
                     onController: { [scene, model] c in
                         scene.editor = c
-                        scene.page = model
+                        scene.attach(model)
                         scene.saveTitle = { [app, pageID, title = $title] in
                             await Self.keep(title.wrappedValue, of: pageID, app: app)
                         }
@@ -272,9 +272,15 @@ struct PageScreen: View {
         .task(id: pageID) {
             title = row?.title ?? ""
             if let row, row.canEdit, row.title.isEmpty { titleFocused = true }
-            let m = PageModel(id: pageID, app: app)
-            model = m
-            await m.open()
+            let m: PageModel
+            if let reused = scene.takeHeld(for: pageID) {
+                m = reused
+                model = m
+            } else {
+                m = PageModel(id: pageID, app: app)
+                model = m
+                await m.open()
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3600))
             }
@@ -390,6 +396,7 @@ struct PageScreen: View {
             ChartSheet(node: node, save: save)
         } else if node.type == "table" {
             TableSheet(node: node, save: save)
+                .environment(\.blockTextSize, app.textSize)
         } else if node.type == "card" {
             CardSheet(node: node, save: save)
         } else if node.type == "map" {

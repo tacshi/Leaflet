@@ -43,6 +43,8 @@ func VideoLink(link string) string {
 	return link
 }
 
+const bilibiliPartsKept = 256
+
 var bilibiliParts = struct {
 	sync.Mutex
 	m      map[string]doc.BilibiliPart
@@ -83,10 +85,16 @@ func VideoPart(v doc.Video) (doc.Video, doc.BilibiliPart) {
 		bilibiliParts.Lock()
 		defer bilibiliParts.Unlock()
 		if err != nil {
+			if len(bilibiliParts.failed) >= bilibiliPartsKept {
+				clear(bilibiliParts.failed)
+			}
 			bilibiliParts.failed[key] = time.Now()
 			return v, doc.BilibiliPart{}
 		}
 		delete(bilibiliParts.failed, key)
+		if len(bilibiliParts.m) >= bilibiliPartsKept {
+			clear(bilibiliParts.m)
+		}
 		bilibiliParts.m[key] = p
 	}
 	if v.CID == 0 {

@@ -600,6 +600,20 @@ func see(set map[string]bool, v any) {
 	}
 }
 
+func seeMarkdown(set map[string]bool, s string) {
+	if s == "" {
+		return
+	}
+	for _, r := range doc.FromMarkdown(s) {
+		if r.Attrs.Href != "" {
+			see(set, r.Attrs.Href)
+		}
+		if r.Text != "" {
+			see(set, r.Text)
+		}
+	}
+}
+
 func (x *Executor) checkURLs(nodes []*doc.Node, more ...any) error {
 	if !x.armed && x.found == nil {
 		return nil
@@ -610,6 +624,13 @@ func (x *Executor) checkURLs(nodes []*doc.Node, more ...any) error {
 	for _, n := range nodes {
 		walk(n, func(k *doc.Node) {
 			see(urls, k.Data)
+			if k.Type == "card" {
+				c := doc.CardOf(k)
+				seeMarkdown(urls, c.Note)
+				for _, f := range c.Facts {
+					seeMarkdown(urls, f.Value)
+				}
+			}
 			see(loaded, doc.LoadedURL(k))
 		})
 	}
@@ -679,7 +700,22 @@ func (x *Executor) linkedNow() bool {
 
 func (x *Executor) endsHere() bool { return x.armed && x.linkedNow() }
 
-var addressRe = regexp.MustCompile(`(?i)://|\bwww\.|\b[a-z0-9-]+(\.[a-z0-9-]+)+/`)
+var addressRe = regexp.MustCompile(`(?i)://|\bwww\.|\bsite:|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}\b|\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+
+func echoedInQuery(q, rawURL string) bool {
+	ql := strings.ToLower(q)
+	if bare := strings.SplitN(rawURL, "://", 2); len(bare) == 2 {
+		if b := strings.TrimRight(strings.ToLower(bare[1]), "/"); b != "" && strings.Contains(ql, b) {
+			return true
+		}
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		if h := strings.ToLower(u.Hostname()); h != "" && strings.Contains(ql, h) {
+			return true
+		}
+	}
+	return false
+}
 
 func (x *Executor) searchWeb(args map[string]any) (map[string]any, error) {
 	if x.Ctx.SearchWeb == nil {
@@ -710,7 +746,7 @@ func (x *Executor) searchWeb(args map[string]any) (map[string]any, error) {
 	x.saw()
 	results := []map[string]any{}
 	for _, src := range s.Sources {
-		if bare := strings.SplitN(src.URL, "://", 2); len(bare) < 2 || !strings.Contains(q, bare[1]) {
+		if !echoedInQuery(q, src.URL) {
 			x.find(src.URL, true)
 		}
 		r := map[string]any{"url": src.URL}
@@ -1190,6 +1226,9 @@ func (x *Executor) write(args map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	if err := x.room(nodes); err != nil {
+		return nil, err
+	}
+	if err := x.checkURLs(nodes); err != nil {
 		return nil, err
 	}
 	d.verb, x.draft = locales.AgentEditWrote, d

@@ -39,6 +39,7 @@ struct SharedFile: Identifiable {
         let files = FileManager.default
         try? files.removeItem(at: folder)
         let tmp = files.temporaryDirectory
+        try? files.removeItem(at: tmp.appending(path: "Print", directoryHint: .isDirectory))
         for name in (try? files.contentsOfDirectory(atPath: tmp.path)) ?? []
         where name.hasPrefix(exportPrefix) {
             try? files.removeItem(at: tmp.appending(path: name))

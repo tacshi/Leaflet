@@ -108,6 +108,7 @@ type Editor struct {
 
 	dragging   bool
 	pressed    string
+	killed     string
 	desiredX   float32
 	hasDesired bool
 	reveal     string

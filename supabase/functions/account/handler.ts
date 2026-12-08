@@ -30,6 +30,7 @@ export async function handle(req: Request, clients: Clients): Promise<Response> 
       await removePrefix(sc, "files", space.id);
       await removePrefix(sc, "images", space.id);
     }
+    await removePurgedObjects(sc, user.id);
 
     const { error: deleteError } = await sc.auth.admin.deleteUser(user.id);
     if (deleteError) throw new Error(deleteError.message);
@@ -88,6 +89,30 @@ export function ownAudioPath(path: string, createdBy: string | null, id: string)
   if (rest.length > 0 || !folder || (createdBy !== null && folder !== createdBy) || !name) return false;
   const dot = name.indexOf(".");
   return (dot < 0 ? name : name.slice(0, dot)) === id;
+}
+
+async function removePurgedObjects(sc: SupabaseClient, userId: string): Promise<void> {
+  const byBucket = new Map<string, string[]>();
+  for (let from = 0;; from += 1000) {
+    const { data, error } = await sc
+      .from("purged_objects")
+      .select("bucket_id, name")
+      .eq("owner_id", userId)
+      .order("bucket_id")
+      .order("name")
+      .range(from, from + 999);
+    if (error) throw new Error(`purged_objects: ${error.message}`);
+    for (const row of data ?? []) {
+      if (!row.bucket_id || !row.name) continue;
+      const list = byBucket.get(row.bucket_id) ?? [];
+      list.push(row.name);
+      byBucket.set(row.bucket_id, list);
+    }
+    if (!data || data.length < 1000) break;
+  }
+  for (const [bucket, paths] of byBucket) {
+    await removePaths(sc, bucket, paths);
+  }
 }
 
 async function removePaths(sc: SupabaseClient, bucket: string, paths: string[]): Promise<void> {

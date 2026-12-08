@@ -27,6 +27,11 @@ final class PlatformBridge: NSObject, MobilePlatformProtocol, Sendable {
 
     deinit { monitor.cancel() }
 
+    func close() {
+        monitor.cancel()
+        useICloud(nil) {}
+    }
+
     func secretGet(_ name: String?) throws -> Data {
         try keychain.get(name ?? "") ?? Data()
     }

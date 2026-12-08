@@ -156,6 +156,12 @@ struct EditorStyle {
             value: paragraphStyle(
                 info, cjk: Self.mostlyCJK((s.string as NSString).substring(with: para))),
             range: para)
+        if let attachment = s.attribute(.attachment, at: para.location, effectiveRange: nil)
+            as? BlockAttachment
+        {
+            attachment.palette = palette
+            attachment.textSize = textSize
+        }
         if let ordinal {
             s.addAttribute(.leafletOrdinal, value: ordinal, range: para)
         } else {

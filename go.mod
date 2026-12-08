@@ -11,7 +11,7 @@ tool (
 
 require (
 	github.com/caelyreth/untie v0.5.1
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
 	github.com/go-text/typesetting v0.3.5
@@ -22,7 +22,7 @@ require (
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 	rsc.io/qr v0.2.0
 )
 

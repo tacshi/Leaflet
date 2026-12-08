@@ -206,10 +206,16 @@ func openLocalFile(path string) (string, string, *os.File, error) {
 		return "", "", nil, toolErr(path + " is not on this computer's own drives: Leaflet adds files from them only.")
 	}
 	path = filepath.Clean(path)
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
+	linfo, err := os.Lstat(path)
+	if os.IsNotExist(err) {
 		return "", "", nil, toolErr("No file at " + path + ".")
 	} else if err != nil {
 		return "", "", nil, toolErr("Could not open " + path + ": " + err.Error())
+	}
+	if windows && linfo.Mode()&os.ModeSymlink != 0 {
+		if target, err := os.Readlink(path); err == nil && (strings.HasPrefix(target, `\\`) || strings.HasPrefix(target, `//`)) {
+			return "", "", nil, toolErr(path + " is not on this computer's own drives: Leaflet adds files from them only.")
+		}
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {

@@ -264,10 +264,12 @@ type recView struct {
 	rec   store.Recording
 	err   error
 	lines []store.Segment
+	gen   int
 }
 
 func (a *App) recordingView(id string) recView {
-	if v, ok := a.recs[id]; ok {
+	v, ok := a.recs[id]
+	if ok && v.gen == a.recsGen {
 		return v
 	}
 	if a.recsLoading == nil {
@@ -276,23 +278,30 @@ func (a *App) recordingView(id string) recView {
 	if !a.recsLoading[id] {
 		a.recsLoading[id] = true
 		st := a.st
-		var v recView
+		gen := a.recsGen
+		var loaded recView
 		a.offMain(func() {
 			rec, err := st.Recording(id)
-			v = recView{rec: rec, err: err}
+			loaded = recView{rec: rec, err: err, gen: gen}
 			if err == nil {
-				v.lines = recording.Tidy(rec.Transcript)
+				loaded.lines = recording.Tidy(rec.Transcript)
 			}
 		}, func() {
+			if a.recsGen != gen {
+				return
+			}
 			delete(a.recsLoading, id)
 			if a.recs == nil {
 				a.recs = map[string]recView{}
 			}
-			a.recs[id] = v
+			a.recs[id] = loaded
 		})
-		if cached, ok := a.recs[id]; ok {
+		if cached, ok := a.recs[id]; ok && cached.gen == a.recsGen {
 			return cached
 		}
+	}
+	if ok {
+		return v
 	}
 	return recView{}
 }

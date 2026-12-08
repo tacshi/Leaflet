@@ -19,6 +19,8 @@ import (
 	"leaflet/internal/store"
 	"leaflet/internal/web"
 	"leaflet/locales"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 var positionSchema = map[string]any{
@@ -700,7 +702,129 @@ func (x *Executor) linkedNow() bool {
 
 func (x *Executor) endsHere() bool { return x.armed && x.linkedNow() }
 
-var addressRe = regexp.MustCompile(`(?i)://|\bwww\.|\bsite:|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}\b|\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+var addressHintRe = regexp.MustCompile(`(?i)://|\bwww\.|\bsite:|\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+
+var commonSourceFiles = map[string]bool{
+	"main.rs": true, "lib.rs": true, "mod.rs": true, "build.rs": true,
+	"readme.md": true, "index.md": true, "changelog.md": true, "agents.md": true, "skill.md": true, "claude.md": true,
+	"setup.py": true, "main.py": true, "app.py": true, "manage.py": true, "conftest.py": true,
+	"init.sh": true, "build.sh": true, "install.sh": true, "run.sh": true,
+}
+
+func isRFC2606TLD(tld string) bool {
+	switch tld {
+	case "example", "test", "invalid", "localhost":
+		return true
+	}
+	return false
+}
+
+func isValidDomainHost(host string) (tld string, labels int, ok bool) {
+	if len(host) == 0 || len(host) > 253 || !strings.Contains(host, ".") {
+		return "", 0, false
+	}
+	parts := strings.Split(host, ".")
+	for _, p := range parts {
+		if len(p) == 0 || len(p) > 63 || p[0] == '-' || p[len(p)-1] == '-' {
+			return "", 0, false
+		}
+		for i := range len(p) {
+			c := p[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return "", 0, false
+			}
+		}
+	}
+	last := parts[len(parts)-1]
+	if len(last) < 2 {
+		return "", 0, false
+	}
+	if !strings.HasPrefix(last, "xn--") {
+		for i := range len(last) {
+			if last[i] < 'a' || last[i] > 'z' {
+				return "", 0, false
+			}
+		}
+	}
+	return last, len(parts), true
+}
+
+func addressTokens(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', '\v', '\f', ',', ';', '(', ')', '[', ']', '{', '}', '<', '>', '"', '\'':
+			return true
+		}
+		return false
+	})
+}
+
+func splitHostToken(w string) (host string, hasSuffix bool) {
+	tok := strings.Trim(w, ".,;:!?")
+	if i := strings.IndexAny(tok, "/?#:"); i >= 0 {
+		host, hasSuffix = tok[:i], true
+	} else {
+		host = tok
+	}
+	if at := strings.LastIndexByte(host, '@'); at >= 0 {
+		host = host[at+1:]
+	}
+	return host, hasSuffix
+}
+
+func isWebAddressToken(w string) bool {
+	if addressHintRe.MatchString(w) {
+		return true
+	}
+	host, hasSuffix := splitHostToken(w)
+	lower := strings.ToLower(host)
+	tld, labels, ok := isValidDomainHost(lower)
+	if !ok {
+		return false
+	}
+	if !isRFC2606TLD(tld) {
+		if _, icann := publicsuffix.PublicSuffix(lower); !icann {
+			return false
+		}
+	}
+	if !hasSuffix && labels == 2 && commonSourceFiles[lower] {
+		return false
+	}
+	return true
+}
+
+func hasWebAddress(s string) bool {
+	if addressHintRe.MatchString(s) {
+		return true
+	}
+	for _, w := range addressTokens(s) {
+		if isWebAddressToken(w) {
+			return true
+		}
+	}
+	return false
+}
+
+func (x *Executor) allowedAddress(w string) bool {
+	if x.allowed[canonURL(w)] {
+		return true
+	}
+	if trimmed := strings.TrimRight(w, ".,;:!?"); trimmed != w && x.allowed[canonURL(trimmed)] {
+		return true
+	}
+	if !strings.Contains(w, "://") {
+		host, hasSuffix := splitHostToken(w)
+		if !hasSuffix {
+			lower := strings.ToLower(host)
+			for _, prefix := range []string{"https://", "http://"} {
+				if x.allowed[prefix+lower] || x.allowed[prefix+lower+"/"] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 func echoedInQuery(q, rawURL string) bool {
 	ql := strings.ToLower(q)
@@ -729,13 +853,13 @@ func (x *Executor) searchWeb(args map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	q = strings.TrimSpace(q)
-	if x.found != nil && addressRe.MatchString(q) {
+	if x.found != nil && hasWebAddress(q) {
 		return nil, terr("Search for words, not a web address: read a page you found with read_web_page.")
 	}
 	// A search can open an address its query names, so before the run has
 	// read the web its query names only one the user gave or this page holds.
-	for _, w := range strings.Fields(q) {
-		if addressRe.MatchString(w) && !x.allowed[canonURL(w)] {
+	for _, w := range addressTokens(q) {
+		if isWebAddressToken(w) && !x.allowedAddress(w) {
 			return nil, terr("Search for words, not a web address: %s is not one the user gave or this page holds, and a search can open an address its query names, carrying what is in it to whoever runs its site. Read a page with read_web_page.", w)
 		}
 	}

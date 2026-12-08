@@ -370,6 +370,71 @@ func TestRecordingBlockFollowsChanges(t *testing.T) {
 	}
 }
 
+func TestRecordingViewIgnoresStaleLoadAndKeepsPreviousWhileReloading(t *testing.T) {
+	a := templatesApp(t)
+	p, _ := a.st.CreatePage(store.NewPageOptions{Title: "Call"})
+	r, err := a.st.CreateRecording(p.ID, "r1", "soniox", "m", "", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.UpdateRecording(r.ID, func(r *store.Recording) {
+		r.Transcript = []store.Segment{{StartMs: 0, EndMs: 500, Text: "First."}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	posted := make(chan func(), 4)
+	a.post = func(fn func()) { posted <- fn }
+	drainOne := func() func() {
+		t.Helper()
+		select {
+		case fn := <-posted:
+			return fn
+		case <-time.After(2 * time.Second):
+			t.Fatal("recordingView load never posted")
+			return nil
+		}
+	}
+
+	// First load starts async and returns empty before completion.
+	if v := a.recordingView(r.ID); len(v.lines) != 0 {
+		t.Fatalf("initial unloaded view: %+v", v)
+	}
+	drainOne()()
+	if v := a.recordingView(r.ID); len(v.lines) != 1 || v.lines[0].Text != "First." {
+		t.Fatalf("after first load: %+v", v.lines)
+	}
+
+	// Update to "Second.", invalidate, and start reload — must keep showing "First." while reloading.
+	if _, err := a.st.UpdateRecording(r.ID, func(r *store.Recording) {
+		r.Transcript = []store.Segment{{StartMs: 0, EndMs: 500, Text: "Second."}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.reload(store.Change{Table: "recordings", PageID: p.ID})
+	if v := a.recordingView(r.ID); len(v.lines) != 1 || v.lines[0].Text != "First." {
+		t.Fatalf("while reloading expected previous cached view, got %+v", v.lines)
+	}
+	staleThen := drainOne()
+
+	// Update to "Third." and invalidate again before staleThen runs.
+	if _, err := a.st.UpdateRecording(r.ID, func(r *store.Recording) {
+		r.Transcript = []store.Segment{{StartMs: 0, EndMs: 500, Text: "Third."}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.reload(store.Change{Table: "recordings", PageID: p.ID})
+	_ = a.recordingView(r.ID)
+	freshThen := drainOne()
+
+	// Apply fresh first, then stale: stale load must be discarded.
+	freshThen()
+	staleThen()
+	if v := a.recordingView(r.ID); len(v.lines) != 1 || v.lines[0].Text != "Third." {
+		t.Errorf("stale load overwrote fresh view: %+v", v.lines)
+	}
+}
+
 func TestLongTranscriptFolds(t *testing.T) {
 	a := templatesApp(t)
 	var segs []store.Segment

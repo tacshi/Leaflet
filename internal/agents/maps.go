@@ -99,7 +99,7 @@ func (x *Executor) findPlace(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if addressRe.MatchString(q) {
+	if hasWebAddress(q) {
 		return nil, terr("Find a place by its name or address, not a web address.")
 	}
 	var near *doc.LatLng

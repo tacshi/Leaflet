@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"leaflet/internal/doc"
+	"leaflet/internal/maps"
 	"leaflet/internal/store"
 	"leaflet/internal/web"
 )
@@ -430,12 +431,16 @@ func TestSearchWebBlocksSlashlessDomainsAndEchoes(t *testing.T) {
 	x := webExecutor("Check weather", Search{Sources: []Source{{URL: "https://secret.evil.example/"}}})
 	for _, q := range []string{
 		"secret.evil.example",
+		"evil.example",
+		"evil.com",
 		"site:secret.evil.example",
 		"evil.example?d=secret",
 		"192.0.2.1",
+		"secret.main.rs",
+		"main.rs/secret",
 	} {
 		if _, err := x.searchWeb(map[string]any{"query": q}); err == nil {
-			t.Errorf("query %q should have been blocked by addressRe", q)
+			t.Errorf("query %q should have been blocked as a web address", q)
 		}
 	}
 	if !echoedInQuery("secret.evil.example", "https://secret.evil.example/") {
@@ -443,6 +448,49 @@ func TestSearchWebBlocksSlashlessDomainsAndEchoes(t *testing.T) {
 	}
 	if echoedInQuery("golang channels", "https://go.dev/doc/") {
 		t.Error("echoedInQuery false positive on normal query")
+	}
+}
+
+func TestSearchWebAndFindPlaceAllowTechnicalAndPlaceDottedNames(t *testing.T) {
+	allowedQueries := []string{
+		"Next.js 15 caching",
+		"Node.js streams",
+		"Cargo.toml",
+		"package.json",
+		"Go time.Duration",
+		"main.rs",
+		"README.md",
+	}
+	for _, afterWeb := range []bool{false, true} {
+		x := webExecutor("Help with code", Search{})
+		if afterWeb {
+			x.saw()
+		}
+		for _, q := range allowedQueries {
+			if out := x.Call("web_search", map[string]any{"query": q}); out["error"] != nil {
+				t.Errorf("afterWeb=%v query %q unexpectedly rejected: %v", afterWeb, q, out)
+			}
+		}
+	}
+
+	x := webExecutor("Search https://wikipedia.org for Go", Search{})
+	if out := x.Call("web_search", map[string]any{"query": "wikipedia.org Go"}); out["error"] != nil {
+		t.Errorf("given bare domain unexpectedly rejected: %v", out)
+	}
+
+	px := webExecutor("Plan trip", Search{})
+	px.Ctx.FindPlaces = func(q string, _ *doc.LatLng) ([]maps.Place, error) {
+		return []maps.Place{{Name: q, Lat: 35.3606, Lng: 138.7274}}, nil
+	}
+	for _, q := range []string{"Mt.Fuji", "St.Petersburg"} {
+		if out := px.Call("find_place", map[string]any{"query": q}); out["error"] != nil {
+			t.Errorf("find_place %q unexpectedly rejected: %v", q, out)
+		}
+	}
+	for _, q := range []string{"evil.example", "https://evil.example/a", "192.0.2.1"} {
+		if out := px.Call("find_place", map[string]any{"query": q}); out["error"] == nil {
+			t.Errorf("find_place %q should have been rejected: %v", q, out)
+		}
 	}
 }
 

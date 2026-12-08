@@ -3086,6 +3086,36 @@ struct EditorTests {
         #expect(sentCount == 0)
         #expect(c.textView.text == "Remote update")
     }
+
+    @Test func coordinatorDoesNotClobberCommittedCompositionWithHeldExternalUpdate() async throws {
+        let host = try PageTests.Host()
+        let (model, c, coordinator) = try await editing(host)
+        c.textView.selectedRange = NSRange(location: 0, length: 0)
+        c.textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        c.edited(NSRange(location: 0, length: 1))
+        #expect(c.composing)
+
+        let incoming = content([
+            block("a", "paragraph", ""), block("b", "paragraph", "Remote update"),
+        ])
+        model.handle(
+            .pageUpdated(
+                pageID: model.id, content: incoming, rev: model.rev + 1, reason: "external",
+                newStep: false))
+        coordinator.show(model)
+        #expect(coordinator.loaded == model.external)
+        #expect(c.textView.text == "か\nOther")
+
+        c.textView.unmarkText()
+        #expect(!c.composing)
+        #expect(!c.hasPendingEdit)
+
+        // An intermediate SwiftUI updateUIView pass before Go's merged rev arrives must not
+        // re-apply the stale held update and clobber the committed IME text.
+        coordinator.show(model)
+        #expect(c.textView.text == "か\nOther")
+        await model.close()
+    }
 }
 
 extension EditorController {

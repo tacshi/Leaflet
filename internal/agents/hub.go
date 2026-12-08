@@ -65,6 +65,7 @@ type Run struct {
 	stop        context.CancelFunc
 	cancel      context.CancelFunc
 	epoch       int64
+	stopSeq     int64
 }
 
 func (r *Run) skip(at int) {
@@ -115,6 +116,7 @@ type Hub struct {
 	listed      map[string]bool
 	leases      map[string]int
 	epoch       atomic.Int64
+	stopSeq     atomic.Int64
 	runsMu      sync.Mutex
 	runs        context.Context
 	endRuns     context.CancelFunc
@@ -204,7 +206,7 @@ func (errAccountLeft) Error() string { return locales.AgentAccountLeft() }
 
 func (h *Hub) Start(pageID string, o RunOptions) *Run {
 	s := h.Session(pageID)
-	run := &Run{ID: doc.NewRowID(), Surface: o.Surface, Instruction: o.Instruction, Status: "running", At: time.Now(), epoch: h.epoch.Load()}
+	run := &Run{ID: doc.NewRowID(), Surface: o.Surface, Instruction: o.Instruction, Status: "running", At: time.Now(), epoch: h.epoch.Load(), stopSeq: h.stopSeq.Load()}
 	fail := func(err error) *Run {
 		run.AgentName, run.Status, run.Error = locales.CommonAgent(), "failed", err.Error()
 		if o.Reply != nil {
@@ -341,6 +343,7 @@ func (h *Hub) Stop(pageID, runID string) {
 // host event queue, safe to call from any goroutine (such as iOS background
 // expiration).
 func (h *Hub) StopAll() {
+	h.stopSeq.Add(1)
 	h.runsMu.Lock()
 	cancel := h.endRuns
 	h.runs, h.endRuns = nil, nil
@@ -530,7 +533,7 @@ func (h *Hub) finish(s *Session, run *Run, req Request, option Option, before *d
 	}
 	run.Reply, run.Answer, run.Activity = res.Reply, "", ""
 	run.KeptToPage, run.Guarded, run.ReadOthers = res.KeptToPage, res.Guarded, res.ReadOthers
-	if errors.Is(err, errLinkedStop) {
+	if errors.Is(err, errLinkedStop) || run.stopSeq != h.stopSeq.Load() {
 		run.Stopped = true
 	}
 	switch {
@@ -664,12 +667,60 @@ func ReplyBlocks(reply string, run *Run) []*doc.Node {
 				nodes[i] = p
 			case "card":
 				delete(n.Data, "image")
+				if run == nil {
+					delete(n.Data, "sources")
+					if note := n.Str("note"); note != "" {
+						if cleaned := stripWebMarkdownLinks(note); cleaned != note {
+							n.Data["note"] = cleaned
+						}
+					}
+					if facts, ok := n.Data["facts"].([]any); ok {
+						for _, f := range facts {
+							if m, ok := f.(map[string]any); ok {
+								if v, ok := m["value"].(string); ok && v != "" {
+									if cleaned := stripWebMarkdownLinks(v); cleaned != v {
+										m["value"] = cleaned
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if run == nil {
+				if d := nodes[i].Delta(); len(d) > 0 {
+					changed := false
+					for j := range d {
+						if doc.WebURL(d[j].Attrs.Href) {
+							d[j].Attrs.Href = ""
+							changed = true
+						}
+					}
+					if changed {
+						nodes[i].SetDelta(d)
+					}
+				}
 			}
 			unload(nodes[i].Children)
 		}
 	}
 	unload(nodes)
 	return nodes
+}
+
+func stripWebMarkdownLinks(s string) string {
+	d := doc.FromMarkdown(s)
+	changed := false
+	for i := range d {
+		if doc.WebURL(d[i].Attrs.Href) {
+			d[i].Attrs.Href = ""
+			changed = true
+		}
+	}
+	if !changed {
+		return s
+	}
+	return d.ReadableMarkdown()
 }
 
 func Describe(r *Run) string {

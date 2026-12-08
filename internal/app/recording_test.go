@@ -39,10 +39,15 @@ func TestTranscriptLinePlays(t *testing.T) {
 	n := &doc.Node{ID: "b1", Type: "recording", Data: map[string]any{"recording_id": rec.ID, "title": "Recording"}}
 	var mu sync.Mutex
 	var posted []func()
+	wake := make(chan struct{}, 1)
 	a.post = func(fn func()) {
 		mu.Lock()
 		posted = append(posted, fn)
 		mu.Unlock()
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
 		mu.Lock()
@@ -55,6 +60,16 @@ func TestTranscriptLinePlays(t *testing.T) {
 		a.recordingBlock(c, n)
 	}, 700, 400)
 	tt.Frame()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for !tt.HasText("She could neither sleep nor concentrate.") {
+		select {
+		case <-wake:
+			tt.Frame()
+		case <-deadline.C:
+			t.Fatalf("transcript never loaded: %q", tt.Texts())
+		}
+	}
 	if err := tt.Click("She could neither sleep nor concentrate."); err != nil {
 		t.Fatal(err)
 	}

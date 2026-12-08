@@ -2244,6 +2244,10 @@ begin
 end;
 $$;
 
+reset role;
+alter table public.pages enable trigger pages_guard;
+set local role authenticated;
+
 -- H3: Purging a shared root page cuts off editor access to binned subpages
 -- and live grandchildren under them, and blocks editor restore into owner root.
 do $$

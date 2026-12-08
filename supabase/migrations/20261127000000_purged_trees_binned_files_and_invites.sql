@@ -104,6 +104,7 @@ set search_path = ''
 as $$
   with chain as (
     select a.id,
+           a.depth,
            a.purged_at,
            coalesce(
              max(nullif(a.placed_at, (select public.placed_at_backfilled())))

@@ -46,6 +46,7 @@ enum PlaySpeed {
 }
 
 struct SkipButton: View {
+    @Environment(\.palette) private var palette
     let seconds: Double
     let run: () -> Void
 
@@ -57,12 +58,13 @@ struct SkipButton: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(BlockLook.palette.icon)
+        .foregroundStyle(palette.icon)
         .accessibilityLabel(seconds < 0 ? L.cardSkipBack : L.cardSkipForward)
     }
 }
 
 struct SpeedMenu: View {
+    @Environment(\.palette) private var palette
     var body: some View {
         let settings = PlayerSettings.shared
         Menu {
@@ -82,7 +84,7 @@ struct SpeedMenu: View {
                 .frame(minWidth: 32, minHeight: 32)
                 .contentShape(.rect)
         }
-        .foregroundStyle(BlockLook.palette.icon)
+        .foregroundStyle(palette.icon)
         .accessibilityLabel(L.cardSpeed)
     }
 }
@@ -273,6 +275,7 @@ final class FilePlayback {
 }
 
 struct NowPlayingBar: View {
+    @Environment(\.palette) private var palette
     weak var editor: EditorController?
     private enum Playing: Equatable {
         case file(String)
@@ -305,7 +308,6 @@ struct NowPlayingBar: View {
     }
 
     var body: some View {
-        let palette = BlockLook.palette
         let wide = width == .regular
         Group {
             if away, let playing {
@@ -479,13 +481,13 @@ struct NowPlayingBar: View {
 }
 
 struct FileBar: View {
+    @Environment(\.palette) private var palette
     let player: AVPlayer
     @State private var at: Double = 0
     @State private var length: Double = 0
     @State private var dragging = false
 
     var body: some View {
-        let palette = BlockLook.palette
         HStack(spacing: 8) {
             SkipButton(seconds: -PlaySpeed.skip) { FilePlayback.shared.skip(by: -PlaySpeed.skip) }
             SkipButton(seconds: PlaySpeed.skip) { FilePlayback.shared.skip(by: PlaySpeed.skip) }

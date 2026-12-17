@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 struct RecordingBlock: View {
+    @Environment(\.palette) private var palette
     let node: DocNode
     let canEdit: Bool
     weak var editor: EditorController?
@@ -15,7 +16,6 @@ struct RecordingBlock: View {
     private var id: String { node.data?["recording_id"]?.string ?? "" }
 
     var body: some View {
-        let palette = BlockLook.palette
         let recorder = Recorder.shared
         let state = recorder.state
         let live = state.recording && state.id == id
@@ -67,7 +67,6 @@ struct RecordingBlock: View {
     }
 
     private func header(_ recorder: Recorder, _ row: RecordingRow?, live: Bool) -> some View {
-        let palette = BlockLook.palette
         return HStack(spacing: 10) {
             Image(systemName: "waveform")
                 .font(.footnote)
@@ -176,7 +175,6 @@ struct RecordingBlock: View {
     }
 
     private func play(_ recorder: Recorder) -> some View {
-        let palette = BlockLook.palette
         _ = recorder.changes
         let playing = recorder.playing == id && recorder.player?.isPlaying == true
         return Button {
@@ -199,7 +197,6 @@ struct RecordingBlock: View {
     }
 
     private func menu(_ recorder: Recorder, _ row: RecordingRow) -> some View {
-        let palette = BlockLook.palette
         return Menu {
             let items = Self.menuItems(id, block: node, row, canEdit: canEdit, editor: editor)
             ForEach(items.filter { !$0.destructive }, id: \.title) { BlockMenuItem(item: $0) }
@@ -255,7 +252,6 @@ struct RecordingBlock: View {
     }
 
     private func notice(_ row: RecordingRow) -> some View {
-        let palette = BlockLook.palette
         let failed = row.status == "failed"
         let fg = failed ? palette.dangerText : palette.warnText
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -281,6 +277,7 @@ struct RecordingBlock: View {
 }
 
 private struct RecordingLine: View {
+    @Environment(\.palette) private var palette
     let line: Segment
     let index: Int
     let widest: String
@@ -291,7 +288,6 @@ private struct RecordingLine: View {
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
-        let palette = BlockLook.palette
         let current = clock.line == index
         TimedRow(time: MobileClock(line.startMs / 1000), widest: widest) {
             play()
@@ -345,11 +341,11 @@ private struct LiveTail: View {
 }
 
 private struct Scrubber: View {
+    @Environment(\.palette) private var palette
     let player: AVAudioPlayer
     let id: String
 
     var body: some View {
-        let palette = BlockLook.palette
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
             HStack(spacing: 10) {
                 SkipButton(seconds: -PlaySpeed.skip) {

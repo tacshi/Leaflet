@@ -21,6 +21,7 @@ func TestDecode(t *testing.T) {
 		{"utf-16", "en", []byte{0xFF, 0xFE, 'h', 0, 'i', 0}, "hi", ""},
 		{"western", "en", []byte("caf\xE9"), "café", "Windows-1252"},
 		{"chinese", "zh-Hans", []byte{0xD6, 0xD0, 0xCE, 0xC4}, "中文", "GB18030"},
+		{"traditional Chinese", "zh-TW", []byte{0xA4, 0xA4, 0xA4, 0xE5}, "中文", "Big5"},
 		{"japanese", "ja", []byte{0x93, 0xFA, 0x96, 0x7B}, "日本", "Shift-JIS"},
 	} {
 		got, err := Decode(c.b, c.lang, false)

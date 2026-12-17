@@ -538,6 +538,9 @@ func TestFileSizeIsInTheAppsLanguage(t *testing.T) {
 		{"en", 3 << 10, "3 KB"},
 		{"ja", 12, "12 バイト"},
 		{"zh-Hans", 12, "12 字节"},
+		{"zh-Hant", 12, "12 位元組"},
+		{"zh-TW", 12, "12 位元組"},
+		{"zh-HK", 12, "12 位元組"},
 	} {
 		if got := FileSize(c.locale, c.size); got != c.want {
 			t.Errorf("FileSize(%q, %d) = %q, want %q", c.locale, c.size, got, c.want)

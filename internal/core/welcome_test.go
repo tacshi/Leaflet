@@ -195,7 +195,7 @@ func TestWelcomeTranslated(t *testing.T) {
 		return append(doc.FromBlocks(blocks).All(), welcomeSubpage(m).All()...)
 	}
 	en := build(locales.In("en"))
-	for _, lang := range []string{"zh-Hans", "ja"} {
+	for _, lang := range []string{"zh-Hans", "zh-Hant", "ja"} {
 		m := locales.In(lang)
 		if m.WelcomeTitle() == locales.In("en").WelcomeTitle() || m.WelcomeImageName() == locales.In("en").WelcomeImageName() {
 			t.Errorf("%s: the title or the picture's name is in English", lang)

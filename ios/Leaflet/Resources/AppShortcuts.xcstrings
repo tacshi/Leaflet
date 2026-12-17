@@ -16,6 +16,12 @@
             "state": "translated",
             "value": "${applicationName}语音备忘录"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}語音備忘錄"
+          }
         }
       }
     },
@@ -34,6 +40,12 @@
             "state": "translated",
             "value": "用${applicationName}录制语音备忘录"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用${applicationName}錄製語音備忘錄"
+          }
         }
       }
     },
@@ -51,6 +63,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "开始${applicationName}语音备忘录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始${applicationName}語音備忘錄"
           }
         }
       }

@@ -195,7 +195,7 @@ Mac と Windows のアプリは Go と [MyGo](https://github.com/egoist/mygo) �
   オンにします。Windows では iCloud for Windows が必要です。
 - ToDo のリマインダー、メニューバーのアイコン、ライトとダークのテーマ、
   GitHub Releases からのアップデート。
-- 英語・簡体字中国語・日本語に対応：Leaflet はシステムの言語に従うほか、
+- 英語・簡体字中国語・繁体字中国語・日本語に対応：Leaflet はシステムの言語に従うほか、
   設定 › 外観 で選ぶこともできます。ウェルカムガイドは初回起動時の言語で
   作成されます。
 
@@ -471,7 +471,7 @@ cd supabase/functions && deno test --frozen  # account Edge Function
 変えたあとは、`go test ./internal/doc -update`（パッケージごと）で新しい値を書き込みます。
 
 アプリのテキストは [`locales/`](locales) にある MyGo のカタログで、言語ごとに
-1 ファイル（`en.json`、`zh-Hans.json`、`ja.json`）です。`go tool mygo dev`
+1 ファイル（`en.json`、`zh-Hans.json`、`zh-Hant.json`、`ja.json`）です。`go tool mygo dev`
 と `go tool mygo build` がここから `locales/catalog_gen.go` を生成するので、
 カタログと一緒にコミットしてください。`go tool mygo i18n check` でカタログを
 検査でき、`go tool mygo dev -lang ja` を使うと、保存されている言語を変えずに

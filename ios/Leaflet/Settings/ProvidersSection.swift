@@ -372,7 +372,10 @@ struct ProviderForm: View {
                 .disabled(signingIn || app.client == nil)
             }
         } footer: {
-            Text(hasAccount ? description : L.settingsChatGPTNote)
+            Text(description)
+            if !hasAccount {
+                Text(L.settingsChatGPTNote)
+            }
         }
     }
 

@@ -16,6 +16,12 @@
             "state": "translated",
             "value": "智能体选项"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 助理選項"
+          }
         }
       }
     },
@@ -33,6 +39,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择文件夹…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇資料夾…"
           }
         }
       }
@@ -52,6 +64,12 @@
             "state": "translated",
             "value": "选择 Mac 用于同步的 Leaflet 文件夹，或选择 iCloud Drive 来新建一个。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇 Mac 用於同步的 Leaflet 資料夾，或選擇 iCloud Drive 來新增一個。"
+          }
         }
       }
     },
@@ -69,6 +87,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "折叠"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摺疊"
           }
         }
       }
@@ -88,6 +112,12 @@
             "state": "translated",
             "value": "折叠标题"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摺疊標題"
+          }
         }
       }
     },
@@ -105,6 +135,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "展开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開"
           }
         }
       }
@@ -124,6 +160,12 @@
             "state": "translated",
             "value": "展开标题"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開標題"
+          }
         }
       }
     },
@@ -142,6 +184,12 @@
             "state": "translated",
             "value": "文件夹"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "資料夾"
+          }
         }
       }
     },
@@ -156,6 +204,12 @@
           }
         },
         "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往"
+          }
+        },
+        "zh-Hant": {
           "stringUnit": {
             "state": "translated",
             "value": "前往"
@@ -178,6 +232,12 @@
             "state": "translated",
             "value": "隐藏键盘"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏鍵盤"
+          }
         }
       }
     },
@@ -195,6 +255,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏子页面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏子頁面"
           }
         }
       }
@@ -214,6 +280,12 @@
             "state": "translated",
             "value": "隐藏带此标签的页面"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏帶此標籤的頁面"
+          }
         }
       }
     },
@@ -232,6 +304,12 @@
             "state": "translated",
             "value": "缩进"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "縮排"
+          }
         }
       }
     },
@@ -246,6 +324,12 @@
           }
         },
         "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插入"
+          }
+        },
+        "zh-Hant": {
           "stringUnit": {
             "state": "translated",
             "value": "插入"
@@ -268,6 +352,12 @@
             "state": "translated",
             "value": "上次同步失败"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次同步失敗"
+          }
         }
       }
     },
@@ -285,6 +375,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Leaflet 无法打开用于同步的文件夹。请重新选择。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaflet 無法開啟用於同步的資料夾。請重新選擇。"
           }
         }
       }
@@ -304,6 +400,12 @@
             "state": "translated",
             "value": "Leaflet 无法打开其数据"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaflet 無法開啟其資料"
+          }
         }
       }
     },
@@ -321,6 +423,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Leaflet 没有使用麦克风的权限。请在“设置 › 隐私与安全性 › 麦克风”中打开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaflet 沒有使用麥克風的權限。請在「設定 › 隱私與安全性 › 麥克風」中開啟。"
           }
         }
       }
@@ -340,6 +448,12 @@
             "state": "translated",
             "value": "标记为完成"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標記為完成"
+          }
         }
       }
     },
@@ -357,6 +471,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "标记为未完成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標記為未完成"
           }
         }
       }
@@ -376,6 +496,12 @@
             "state": "translated",
             "value": "下移块"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移區塊"
+          }
         }
       }
     },
@@ -393,6 +519,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "上移块"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移區塊"
           }
         }
       }
@@ -412,6 +544,12 @@
             "state": "translated",
             "value": "新建窗口"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增視窗"
+          }
         }
       }
     },
@@ -429,6 +567,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "无"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無"
           }
         }
       }
@@ -448,6 +592,12 @@
             "state": "translated",
             "value": "打开链接"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟連結"
+          }
         }
       }
     },
@@ -465,6 +615,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "在新窗口中打开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新視窗中開啟"
           }
         }
       }
@@ -484,6 +640,12 @@
             "state": "translated",
             "value": "取消缩进"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消縮排"
+          }
         }
       }
     },
@@ -501,6 +663,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "“录制语音备忘录”会在单独的页面中录音。可在“设置 › 操作按钮”中将其设为操作按钮，或添加到控制中心或锁定屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「錄製語音備忘錄」會在單獨的頁面中錄音。可在「設定 › 操作按鈕」中將其設為操作按鈕，或新增到控制中心或鎖定螢幕。"
           }
         }
       }
@@ -520,6 +688,12 @@
             "state": "translated",
             "value": "移除“%@”"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除「%@」"
+          }
         }
       }
     },
@@ -537,6 +711,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除链接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除連結"
           }
         }
       }
@@ -556,6 +736,12 @@
             "state": "translated",
             "value": "继续"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續"
+          }
         }
       }
     },
@@ -573,6 +759,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "请先在 Mac 或 PC 上的 Leaflet 中设置同步，然后在这里用同一个 Supabase 账户登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先在 Mac 或 PC 上的 Leaflet 中設定同步，然後在這裡用同一個 Supabase 帳號登入。"
           }
         }
       }
@@ -592,6 +784,12 @@
             "state": "translated",
             "value": "显示面板"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示面板"
+          }
         }
       }
     },
@@ -609,6 +807,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示子页面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示子頁面"
           }
         }
       }
@@ -628,6 +832,12 @@
             "state": "translated",
             "value": "显示带此标签的页面"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示帶此標籤的頁面"
+          }
         }
       }
     },
@@ -645,6 +855,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "删除线"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除線"
           }
         }
       }
@@ -664,6 +880,12 @@
             "state": "translated",
             "value": "智能体未能启动。请重试。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 助理未能啟動。請重試。"
+          }
         }
       }
     },
@@ -681,6 +903,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "录音未能开始。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音未能開始。請重試。"
           }
         }
       }
@@ -700,6 +928,12 @@
             "state": "translated",
             "value": "转换为"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轉換為"
+          }
         }
       }
     },
@@ -717,6 +951,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "下划线"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "底線"
           }
         }
       }
@@ -736,6 +976,12 @@
             "state": "translated",
             "value": "语音备忘录"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音備忘錄"
+          }
         }
       }
     },
@@ -753,6 +999,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "语音备忘录存放位置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音備忘錄存放位置"
           }
         }
       }
@@ -772,6 +1024,12 @@
             "state": "translated",
             "value": "通话正在使用麦克风，请在通话结束后录音。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話正在使用麥克風，請在通話結束後錄音。"
+          }
         }
       }
     },
@@ -790,6 +1048,12 @@
             "state": "translated",
             "value": "另一个应用或通话正在使用它。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一個應用或通話正在使用它。"
+          }
         }
       }
     },
@@ -807,6 +1071,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "iOS 仅允许在 Leaflet 打开时重新启动它。请打开 Leaflet，然后继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 僅允許在 Leaflet 開啟時重新啟動它。請開啟 Leaflet，然後繼續。"
           }
         }
       }

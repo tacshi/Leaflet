@@ -9,11 +9,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/i18n"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/japanese"
 	"golang.org/x/text/encoding/korean"
 	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 	"golang.org/x/text/encoding/unicode"
 )
 
@@ -136,6 +138,8 @@ func legacy(lang string) []legacyEncoding {
 		return []legacyEncoding{sjis, gb, euc, west}
 	case strings.HasPrefix(lang, "ko"):
 		return []legacyEncoding{euc, gb, sjis, west}
+	case i18n.Match([]string{lang}, []string{"zh-Hant"}) != "":
+		return []legacyEncoding{{"Big5", traditionalchinese.Big5}, gb, sjis, euc, west}
 	case strings.HasPrefix(lang, "zh"):
 		return []legacyEncoding{gb, sjis, euc, west}
 	}

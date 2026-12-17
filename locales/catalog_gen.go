@@ -11,14 +11,15 @@ import (
 	// MyGo's own strings in the app's languages.
 	_ "github.com/egoist/mygo/locales/ja"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
+	_ "github.com/egoist/mygo/locales/zh-Hant"
 )
 
 //go:embed *.json
 var files embed.FS
 
-// Catalog holds the messages in en, the source language, and ja and
-// zh-Hans. It is registered with package i18n, which makes its languages
-// the app's.
+// Catalog holds the messages in en, the source language, and ja, zh-Hans
+// and zh-Hant. It is registered with package i18n, which makes its
+// languages the app's.
 var Catalog *i18n.Catalog
 
 func init() {
@@ -15081,13 +15082,13 @@ func (msgs Messages) SettingsNoProviders() string {
 	return Catalog.Format(msgs.locale, "settingsNoProviders", nil)
 }
 
-// SettingsNoProvidersDesc says "Sign in with ChatGPT, add a cloud service such as Claude with an API key, or a model server such as Ollama."
+// SettingsNoProvidersDesc says "Sign in with ChatGPT Plus or Pro, add a cloud service such as Claude with an API key, or a model server such as Ollama."
 // in the language the app shows.
 //
 // Settings › Agent providers: when there are none.
 func SettingsNoProvidersDesc() string { return In(i18n.Locale()).SettingsNoProvidersDesc() }
 
-// SettingsNoProvidersDesc says "Sign in with ChatGPT, add a cloud service such as Claude with an API key, or a model server such as Ollama."
+// SettingsNoProvidersDesc says "Sign in with ChatGPT Plus or Pro, add a cloud service such as Claude with an API key, or a model server such as Ollama."
 // in the language of msgs.
 //
 // Settings › Agent providers: when there are none.
@@ -15311,13 +15312,13 @@ func (msgs Messages) SettingsConnectProvider(name string) string {
 	return Catalog.Format(msgs.locale, "settingsConnectProvider", map[string]any{"name": name})
 }
 
-// SettingsProviderDescAccount says "Agents use your ChatGPT Plus or Pro plan. Sign-in stays on this device."
+// SettingsProviderDescAccount says "Using your ChatGPT plan in Leaflet requires ChatGPT Plus or Pro. Sign-in stays on this device."
 // in the language the app shows.
 //
 // The provider dialog: signing in with ChatGPT.
 func SettingsProviderDescAccount() string { return In(i18n.Locale()).SettingsProviderDescAccount() }
 
-// SettingsProviderDescAccount says "Agents use your ChatGPT Plus or Pro plan. Sign-in stays on this device."
+// SettingsProviderDescAccount says "Using your ChatGPT plan in Leaflet requires ChatGPT Plus or Pro. Sign-in stays on this device."
 // in the language of msgs.
 //
 // The provider dialog: signing in with ChatGPT.
@@ -18257,14 +18258,14 @@ func (msgs Messages) WelcomeTryRecord() string {
 	return Catalog.Format(msgs.locale, "welcomeTryRecord", nil)
 }
 
-// WelcomeTryProvider says "Add an agent provider in **Settings › Agent providers**: sign in with ChatGPT, paste an API key, or use a model ser…"
+// WelcomeTryProvider says "Add an agent provider in **Settings › Agent providers**: sign in with ChatGPT Plus or Pro, paste an API key, or use…"
 // in the language the app shows.
 //
 // The welcome guide page, made once on first run: a to-do of Try it
 // (Markdown).
 func WelcomeTryProvider() string { return In(i18n.Locale()).WelcomeTryProvider() }
 
-// WelcomeTryProvider says "Add an agent provider in **Settings › Agent providers**: sign in with ChatGPT, paste an API key, or use a model ser…"
+// WelcomeTryProvider says "Add an agent provider in **Settings › Agent providers**: sign in with ChatGPT Plus or Pro, paste an API key, or use…"
 // in the language of msgs.
 //
 // The welcome guide page, made once on first run: a to-do of Try it

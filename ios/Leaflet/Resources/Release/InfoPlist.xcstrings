@@ -22,6 +22,12 @@
             "state": "translated",
             "value": "Leaflet 会连接你在本地网络上设置的 AI 模型和语音转文字服务器。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaflet 會連線你在本機網路上設定的 AI 模型和語音轉文字伺服器。"
+          }
         }
       }
     },
@@ -45,6 +51,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "按下“录音”后，Leaflet 会将音频录入录音块。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按下「錄音」後，Leaflet 會將音訊錄入錄音區塊。"
           }
         }
       }

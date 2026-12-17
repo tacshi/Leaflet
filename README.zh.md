@@ -173,7 +173,7 @@ MyGo 在 GPU 上原生绘制整个界面，应用本身不使用网页视图。i
   无需服务器，也无需登录。在“设置 › 同步与存储”中打开；Windows 上需要
   iCloud for Windows。
 - 待办提醒、菜单栏图标、浅色与深色主题，以及来自 GitHub Releases 的更新。
-- 支持英文、简体中文和日文：Leaflet 跟随系统语言，也可以在
+- 支持英文、简体中文、繁体中文和日文：Leaflet 跟随系统语言，也可以在
   设置 › 外观 中选择；欢迎指南会以首次运行时的语言写成。
 
 ## 系统要求
@@ -422,7 +422,7 @@ cd supabase/functions && deno test --frozen  # account Edge Function
 `go test ./internal/doc -update`（每次一个包）把新值写回去。
 
 应用的文本是 [`locales/`](locales) 中的 MyGo 目录文件，每种语言一个
-（`en.json`、`zh-Hans.json`、`ja.json`），`go tool mygo dev` 和
+（`en.json`、`zh-Hans.json`、`zh-Hant.json`、`ja.json`），`go tool mygo dev` 和
 `go tool mygo build` 会据此生成 `locales/catalog_gen.go`，请把它和目录
 文件一起提交。`go tool mygo i18n check` 用于检查目录文件，
 `go tool mygo dev -lang zh-Hans` 会以该语言运行应用，而不改变它保存的语言。

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/i18n"
 	"leaflet/internal/mathtex"
 	"leaflet/locales"
 )
@@ -856,6 +857,8 @@ func printFontCSS(lang, region, text string) string {
 		regular, bold = "PingFangTC-Regular", "PingFangTC-Semibold"
 	case region == "HK" || region == "MO":
 		regular, bold = "PingFangHK-Regular", "PingFangHK-Semibold"
+	case i18n.Match([]string{lang}, []string{"zh-Hant"}) != "":
+		regular, bold = "PingFangTC-Regular", "PingFangTC-Semibold"
 	}
 	face := func(name, weight string) string {
 		return `@font-face{font-family:"Leaflet CJK";src:local("` + name + `");font-weight:` + weight + `;unicode-range:` + cjkRange + "}\n"

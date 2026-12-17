@@ -199,7 +199,7 @@ iPad app is SwiftUI and UIKit, on the same Go core.
   and storage; on Windows it needs iCloud for Windows.
 - To-do reminders, a menu bar icon, light and dark themes, and updates
   from GitHub Releases.
-- In English, Simplified Chinese and Japanese: Leaflet follows the
+- In English, Simplified Chinese, Traditional Chinese and Japanese: Leaflet follows the
   system's language, or the one chosen in Settings › General (Settings ›
   Appearance on iPhone and iPad), and its welcome guide is written in the
   language of the first run.
@@ -478,7 +478,7 @@ after a change that is meant to alter it, `go test ./internal/doc -update`
 (a package at a time) writes the new values there.
 
 The app's texts are MyGo catalogs in [`locales/`](locales), one file per
-language (`en.json`, `zh-Hans.json`, `ja.json`), from which `go tool mygo
+language (`en.json`, `zh-Hans.json`, `zh-Hant.json`, `ja.json`), from which `go tool mygo
 dev` and `go tool mygo build` write `locales/catalog_gen.go`; commit it
 with the catalogs. `go tool mygo i18n check` checks them, and
 `go tool mygo dev -lang ja` runs the app in a language without changing

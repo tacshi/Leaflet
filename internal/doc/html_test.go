@@ -289,7 +289,7 @@ func TestPageHTMLPrint(t *testing.T) {
 	if strings.Contains(paper, "<script src=") {
 		t.Error("the printed page links a script")
 	}
-	for lang, font := range map[string]string{"": "PingFangSC-Regular", "zh-Hans": "PingFangSC-Regular", "ja": "HiraginoSans-W3"} {
+	for lang, font := range map[string]string{"": "PingFangSC-Regular", "zh-Hans": "PingFangSC-Regular", "zh-Hant": "PingFangTC-Regular", "ja": "HiraginoSans-W3"} {
 		opts.Lang = lang
 		if page := PageHTML("Trip", c, opts); !strings.Contains(page, `@font-face{font-family:"Leaflet CJK";src:local("`+font+`")`) {
 			t.Errorf("a page in %q is not in %s", lang, font)

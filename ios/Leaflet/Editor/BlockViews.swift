@@ -8,7 +8,6 @@ import Synchronization
 import UIKit
 import WebKit
 
-@MainActor
 enum BlockLook {
     static let defaultPalette = Palette.palettes["Blue"]!["light"]!
     static let defaultTextSize: CGFloat = 17

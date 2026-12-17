@@ -224,7 +224,8 @@ actor Downloads {
         } else {
             let id = UUID()
             try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { cont in
+                try await withCheckedThrowingContinuation {
+                    (cont: CheckedContinuation<Void, any Error>) in
                     if Task.isCancelled {
                         cont.resume(throwing: CancellationError())
                     } else {

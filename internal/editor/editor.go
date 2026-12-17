@@ -13,6 +13,7 @@ import (
 	"leaflet/internal/doc"
 	"leaflet/internal/menu"
 	"leaflet/internal/shortcut"
+	"leaflet/internal/theme"
 )
 
 type Pos struct {
@@ -97,14 +98,16 @@ type Editor struct {
 	coalesceIn    string
 	typed         int
 
-	layouts map[string]*blockLayout
-	looks   map[string]*look
-	rel     map[string]ui.Rect
-	laid    map[string]ui.Rect
-	laidTop float32
-	root    ui.Rect
-	width   float32
-	focused bool
+	layouts  map[string]*blockLayout
+	looks    map[string]*look
+	pal      *theme.Palette
+	rel      map[string]ui.Rect
+	laid     map[string]ui.Rect
+	laidLeft float32
+	laidTop  float32
+	root     ui.Rect
+	width    float32
+	focused  bool
 
 	dragging   bool
 	pressed    string

@@ -424,6 +424,135 @@ func TestCompositionOnABlockSelectedWhole(t *testing.T) {
 	}
 }
 
+func TestBoundsForRangeDuringComposition(t *testing.T) {
+	e, tt, _ := setup(t)
+	nodes := page(e, "first paragraph", "转述不冒充已读原表。")
+	n := nodes[1]
+	e.PlaceCaret(n.ID, textLen(n))
+	tt.Frame()
+	before, _, ok := e.BoundsForRange(ui.TextInputRange{Start: utf16Off(n, textLen(n)), End: utf16Off(n, textLen(n))})
+	if !ok || before.X <= 0 || before.Y <= 0 {
+		t.Fatalf("before compose: ok=%v rect=%+v", ok, before)
+	}
+
+	// Simulate macOS NSTextInputClient calling firstRectForCharacterRange:
+	// synchronously right after setMarkedText:, before the next frame runs View.
+	e.SetMarkedText(nil, "d", ui.TextInputRange{Start: 1, End: 1})
+	mr, marked := e.MarkedRange()
+	if !marked {
+		t.Fatal("expected marked range after SetMarkedText")
+	}
+	b1, actual1, ok := e.BoundsForRange(mr)
+	if !ok || actual1 != mr {
+		t.Fatalf("BoundsForRange(%+v) after SetMarkedText(d) before frame: ok=%v actual=%+v rect=%+v", mr, ok, actual1, b1)
+	}
+	if b1.X < before.X-2 || b1.Y < before.Y-4 || b1.Y > before.Y+4 || b1.W <= 0 || b1.H <= 0 {
+		t.Errorf("bounds after SetMarkedText(d) = %+v, before = %+v", b1, before)
+	}
+
+	e.SetMarkedText(nil, "d h s", ui.TextInputRange{Start: 5, End: 5})
+	mr, _ = e.MarkedRange()
+	b2, actual2, ok := e.BoundsForRange(mr)
+	if !ok || actual2 != mr {
+		t.Fatalf("BoundsForRange(%+v) after SetMarkedText(d h s) before frame: ok=%v actual=%+v rect=%+v", mr, ok, actual2, b2)
+	}
+	if b2.W <= b1.W || b2.Y < before.Y-4 || b2.Y > before.Y+4 {
+		t.Errorf("bounds after SetMarkedText(d h s) = %+v, want wider than %+v on same line", b2, b1)
+	}
+	if idx, ok := e.IndexForPoint(ui.Point{X: b2.X + b2.W/2, Y: b2.Y + b2.H/2}); !ok || idx < mr.Start || idx > mr.End {
+		t.Errorf("IndexForPoint inside marked text before frame: ok=%v idx=%d want in [%d,%d]", ok, idx, mr.Start, mr.End)
+	}
+
+	// Verify Tester's IME caret stays at the focused block rather than falling
+	// back to the root editor column during composition.
+	tt.Compose("d h s", 5)
+	caret, active := tt.TextCaret()
+	if !active {
+		t.Fatal("expected active text input during composition")
+	}
+	if caret.X < e.root.X+before.X-2 || caret.Y < e.root.Y+before.Y-4 || caret.H > 60 {
+		t.Errorf("IME caret during compose = %+v, root=%+v before=%+v", caret, e.root, before)
+	}
+}
+
+func TestBoundsForRangeNewBlockAndWrapBeforeFrame(t *testing.T) {
+	e, tt, _ := setup(t)
+	page(e, "first")
+	div := &doc.Node{ID: doc.NewBlockID(), Type: "divider"}
+	e.Edit(func(c *doc.Content) { c.Children = append(c.Children, div) })
+	e.PlaceCaret(div.ID, 0)
+	tt.Frame()
+	divRel, ok := e.knownRel(div.ID)
+	if !ok {
+		t.Fatal("expected divider geometry after frame")
+	}
+
+	// Composing on a divider inserts a brand-new paragraph before any frame builds it.
+	e.SetMarkedText(nil, "ni", ui.TextInputRange{Start: 2, End: 2})
+	mr, marked := e.MarkedRange()
+	if !marked {
+		t.Fatal("expected marked range on newly created paragraph")
+	}
+	b, actual, ok := e.BoundsForRange(mr)
+	if !ok || actual != mr {
+		t.Fatalf("BoundsForRange on new block before frame: ok=%v actual=%+v rect=%+v", ok, actual, b)
+	}
+	if b.Y < divRel.Y+divRel.H || b.W <= 0 || b.H <= 0 {
+		t.Errorf("new block bounds = %+v, want below divider %+v", b, divRel)
+	}
+
+	// Narrow width so marked text wraps onto a second line; first-line rect and actual range should match line 1.
+	tt.Frame()
+	e.SetWidth(120)
+	e.SetMarkedText(nil, "alpha beta gamma delta epsilon", ui.TextInputRange{Start: 30, End: 30})
+	mr, _ = e.MarkedRange()
+	wrapped, actual, ok := e.BoundsForRange(mr)
+	if !ok || actual.Start != mr.Start || actual.End >= mr.End || wrapped.W <= 0 || wrapped.H <= 0 {
+		t.Errorf("wrapped BoundsForRange(%+v) = rect:%+v actual:%+v ok:%v", mr, wrapped, actual, ok)
+	}
+}
+
+func TestBoundsForRangeScrolledComposition(t *testing.T) {
+	freshClipboard(t)
+	e := New(doc.Empty(), &fakeHost{})
+	e.SetWidth(500)
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, fmt.Sprintf("第%d段：转述不冒充已读原表。", i))
+	}
+	nodes := page(e, lines...)
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c.Key("page-scroll")).Fill().Children(func() {
+			ui.Column(c).FillWidth().Padding(40, 200, 160).Children(func() {
+				e.View(c)
+			})
+		})
+	}, 1000, 400)
+	if err := tt.Click("Page"); err != nil {
+		t.Fatal(err)
+	}
+	n := nodes[35]
+	e.PlaceCaret(n.ID, textLen(n))
+	tt.Frame()
+	tt.Frame()
+	if e.root.Y >= 0 {
+		t.Fatalf("expected page to scroll so root.Y < 0, got root=%+v", e.root)
+	}
+	box, ok := e.box(n.ID)
+	if !ok || box.Y < 0 || box.Y > 400 {
+		t.Fatalf("expected focused block visible in viewport [0,400], got ok=%v box=%+v", ok, box)
+	}
+
+	tt.Compose("d h s", 5)
+	caret, active := tt.TextCaret()
+	if !active {
+		t.Fatal("expected active text input while composing in scrolled page")
+	}
+	if caret.X < box.X+40 || caret.Y < box.Y || caret.Y > box.Y+box.H || caret.H <= 0 || caret.H > 60 {
+		t.Errorf("scrolled IME caret = %+v, want inside visible block %+v (root=%+v)", caret, box, e.root)
+	}
+}
+
 func TestWordAtTakesClusters(t *testing.T) {
 	rs := []rune("café au lait 🇯🇵!")
 	for _, tc := range []struct{ off, from, to int }{

@@ -325,6 +325,20 @@ func (e *Editor) layoutOf(n *doc.Node) *blockLayout {
 	return nil
 }
 
+func (e *Editor) ensureLayout(n *doc.Node) *blockLayout {
+	if n == nil || !n.IsText() {
+		return nil
+	}
+	if l := e.layoutOf(n); l != nil {
+		return l
+	}
+	pal := e.pal
+	if pal == nil {
+		pal = theme.For(false)
+	}
+	return e.layout(n, pal)
+}
+
 func (e *Editor) layout(n *doc.Node, pal *theme.Palette) *blockLayout {
 	font, top, bottom := e.style(n)
 	depth := e.depth(n.ID)

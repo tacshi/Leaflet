@@ -15,6 +15,7 @@ const blinkPeriod = 530 * time.Millisecond
 
 func (e *Editor) View(c *ui.Context) ui.Element {
 	pal := theme.Of(c)
+	e.pal = pal
 	e.services = c.Services()
 	root := ui.Column(c.Key("page-editor")).Bind(&e.handle).Label(locales.EditorPage()).Cursor(ui.CursorText).FillWidth().FocusRing(false)
 	if !e.ReadOnly {
@@ -70,7 +71,8 @@ func (e *Editor) View(c *ui.Context) ui.Element {
 	e.reshape()
 	clear(e.chips)
 	clear(e.laid)
-	e.laidTop = root.Bounds().Y
+	rb := root.Bounds()
+	e.laidLeft, e.laidTop = rb.X, rb.Y
 	e.building = true
 	root.Children(func() {
 		e.blocks(c, e.Content.Children, pal)

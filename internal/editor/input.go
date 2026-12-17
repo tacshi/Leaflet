@@ -198,6 +198,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 	e.anchor = Pos{n.ID, from + toRune(selected.Start)}
 	e.focus = Pos{n.ID, from + toRune(selected.End)}
 	e.blink = time.Now()
+	e.reveal = n.ID
 	e.services.Invalidate()
 	if runes == 0 {
 		// A composition that ends with nothing is an edit like one that
@@ -281,25 +282,95 @@ func sameDelta(a, b doc.Delta) bool {
 	return true
 }
 
+func (e *Editor) knownRel(id string) (ui.Rect, bool) {
+	if r, ok := e.rel[id]; ok {
+		return r, true
+	}
+	if r := e.laid[id]; r.H > 0 {
+		return ui.Rect{X: r.X - e.laidLeft, Y: r.Y - e.laidTop, W: r.W, H: r.H}, true
+	}
+	return ui.Rect{}, false
+}
+
+func (e *Editor) blockRel(n *doc.Node, h float32) (ui.Rect, bool) {
+	if r, ok := e.knownRel(n.ID); ok {
+		return r, true
+	}
+	us := e.units()
+	idx := indexIn(us, n.ID)
+	if idx >= 0 {
+		for i := idx - 1; i >= 0; i-- {
+			if prev, ok := e.knownRel(us[i].ID); ok {
+				y := prev.Y + prev.H
+				for j := i + 1; j < idx; j++ {
+					if jl := e.ensureLayout(us[j]); jl != nil {
+						y += jl.h
+					}
+				}
+				return ui.Rect{X: prev.X, Y: y, W: prev.W, H: h}, true
+			}
+		}
+		for i := idx + 1; i < len(us); i++ {
+			if next, ok := e.knownRel(us[i].ID); ok {
+				y := next.Y - h
+				for j := i - 1; j > idx; j-- {
+					if jl := e.ensureLayout(us[j]); jl != nil {
+						y -= jl.h
+					}
+				}
+				return ui.Rect{X: next.X, Y: max(y, 0), W: next.W, H: h}, true
+			}
+		}
+	}
+	if e.root.W > 0 || e.root.H > 0 {
+		return ui.Rect{X: 0, Y: 0, W: e.root.W, H: h}, true
+	}
+	return ui.Rect{}, false
+}
+
 func (e *Editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange, bool) {
 	n := e.focusNode()
 	if n == nil {
 		return ui.Rect{}, r, false
 	}
-	l := e.layoutOf(n)
-	box, ok := e.box(n.ID)
-	if l == nil || !ok {
+	l := e.ensureLayout(n)
+	if l == nil {
 		return ui.Rect{}, r, false
 	}
-	b := l.layout.Caret(r.Start)
+	rel, ok := e.blockRel(n, l.h)
+	if !ok {
+		return ui.Rect{}, r, false
+	}
+	total := ui.UTF16Len(e.lookOf(n).plain)
+	if r.Start > r.End {
+		r.Start, r.End = r.End, r.Start
+	}
+	r.Start = min(max(r.Start, 0), total)
+	r.End = min(max(r.End, r.Start), total)
+	actual := r
+	at := ui.TextCaretPosition{Index: r.Start}
+	if r.Start == r.End && r.Start == utf16Off(n, e.focus.Off) {
+		at.Affinity = e.affinity
+	}
+	b := l.layout.CaretAt(at)
 	if r.End > r.Start {
 		if rects := l.layout.SelectionRects(r); len(rects) > 0 {
 			b = rects[0]
+			if len(rects) > 1 {
+				for _, line := range l.layout.Lines() {
+					if r.Start < line.End {
+						if actual.End > line.End {
+							actual.End = line.End
+						}
+						break
+					}
+				}
+			}
 		}
 	}
-	b.X += box.X + l.x - e.root.X
-	b.Y += box.Y + l.y - e.root.Y
-	return b, r, true
+	b.X += rel.X + l.x
+	b.Y += rel.Y + l.y
+	return b, actual, true
 }
 
 func (e *Editor) IndexForPoint(p ui.Point) (int, bool) {
@@ -307,13 +378,15 @@ func (e *Editor) IndexForPoint(p ui.Point) (int, bool) {
 	if n == nil {
 		return 0, false
 	}
-	l := e.layoutOf(n)
-	box, ok := e.box(n.ID)
-	if l == nil || !ok {
+	l := e.ensureLayout(n)
+	if l == nil {
 		return 0, false
 	}
-	wx, wy := p.X+e.root.X, p.Y+e.root.Y
-	return l.layout.IndexAt(ui.Point{X: wx - box.X - l.x, Y: wy - box.Y - l.y}), true
+	rel, ok := e.blockRel(n, l.h)
+	if !ok {
+		return 0, false
+	}
+	return l.layout.IndexAt(ui.Point{X: p.X - rel.X - l.x, Y: p.Y - rel.Y - l.y}), true
 }
 
 func (e *Editor) hit(wx, wy float32) (Pos, ui.TextAffinity, bool) {

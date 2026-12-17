@@ -106,8 +106,8 @@ type Editor struct {
 	laidLeft float32
 	laidTop  float32
 	root     ui.Rect
-	width   float32
-	focused bool
+	width    float32
+	focused  bool
 
 	dragging   bool
 	pressed    string

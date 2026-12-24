@@ -1,8 +1,10 @@
 package app
 
 import (
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -80,6 +82,10 @@ func (a *App) goToBlock(id string, focus bool) {
 	}
 	ps.scrollTo, ps.scrollWait, ps.held = id, 0, ""
 	a.lightBlocks([]string{id})
+	ps.editor.Refresh()
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 const blockLit = 1500 * time.Millisecond
@@ -116,77 +122,194 @@ func dim(tinted map[string]bool, lit map[string]time.Time, now time.Time, d time
 	return next
 }
 
-func (a *App) dimLit(c *ui.Context) {
+func (a *App) dimLit() {
+	a.mountUI()
+	c := ui.Current()
 	ps := a.page
-	if next := dim(ps.tinted, ps.lit, c.Now(), blockLit); next > 0 {
-		c.After(next)
-	}
-}
-
-func (a *App) outlinePanel(c *ui.Context) {
-	pal := theme.Of(c)
-	ps := a.page
-	heads := ps.editor.Headings()
-	if len(heads) == 0 {
-		ui.Text(c, locales.OutlineEmpty()).FontSize(13).TextColor(pal.TextMuted).Padding(22, 18)
+	if ps == nil {
 		return
 	}
-	nodes := map[string]*doc.Node{}
-	for _, h := range heads {
-		nodes[h.ID] = h
+	var stop func()
+	var step func()
+	step = func() {
+		stop = nil
+		if a.page != ps {
+			return
+		}
+		had := len(ps.lit) > 0
+		next := dim(ps.tinted, ps.lit, c.Now(), blockLit)
+		if had {
+			ps.editor.Refresh()
+			a.touch()
+		}
+		if next > 0 {
+			stop = c.After(next, step)
+		}
 	}
-	roots, kids := headingTree(heads)
+	ui.Effect(func() {
+		a.track()
+		if stop != nil {
+			stop()
+			stop = nil
+		}
+		if a.page != ps || len(ps.lit) == 0 {
+			return
+		}
+		if next := dim(ps.tinted, ps.lit, c.Now(), blockLit); next > 0 {
+			stop = c.After(next, step)
+		}
+	})
+	ui.OnCleanup(func() {
+		if stop != nil {
+			stop()
+			stop = nil
+		}
+	})
+}
+
+type outlineHeadingItem struct {
+	id, parent, text string
+}
+
+func (a *App) outlinePanel() {
+	a.mountUI()
+	ps := a.page
+	if ps == nil {
+		return
+	}
+	openSet, selSig := ps.ensureOutline()
 	if ps.outlineSeen == nil {
 		ps.outlineSeen = map[string]bool{}
 	}
-	for id := range kids {
-		if !ps.outlineSeen[id] {
-			ps.outlineSeen[id] = true
-			ps.outline.Open.Add(id)
+	readItems := func() []outlineHeadingItem {
+		heads := ps.editor.Headings()
+		if len(heads) == 0 {
+			return nil
 		}
+		texts := make(map[string]string, len(heads))
+		for _, h := range heads {
+			texts[h.ID] = h.Delta().Plain()
+		}
+		entries := doc.Outline(heads)
+		out := make([]outlineHeadingItem, len(entries))
+		for i, e := range entries {
+			out[i] = outlineHeadingItem{id: e.ID, parent: e.Parent, text: texts[e.ID]}
+		}
+		return out
 	}
-	if !ps.outlineKeys {
-		current := currentHeading(heads, ps.editor.BlockTop, ps.view.Bounds(c).Y+2*scrollMargin)
-		ps.outlineRow = -1
-		for i := 0; i < ps.outline.Rows(); i++ {
-			if ps.outline.Item(i) == current {
-				ps.outlineRow = i
+	seedOpen := func(items []outlineHeadingItem) {
+		for _, it := range items {
+			if it.parent != "" && !ps.outlineSeen[it.parent] {
+				ps.outlineSeen[it.parent] = true
+				openSet.Add(it.parent)
 			}
 		}
 	}
-	ps.outline.List.Selected = &ps.outlineRow
-	ps.outline.List.KeepAccent = true // the heading read stays marked while the editor has the keys
-	ps.outline.List.Label = func(i int) string { return nodes[ps.outline.Item(i)].Delta().Plain() }
-	list := ui.Outline(c, &ps.outline, roots, func(id string) []string { return kids[id] }, func(id string) {
-		text := nodes[id].Delta().Plain()
-		if text == "" {
-			muted := pal.TextMuted
-			if onAccent(c, &ps.outline, ps.outlineRow, id) {
-				muted = pal.OnAccent.Alpha(0.75)
-			}
-			ui.Text(c, locales.OutlineUntitledHeading()).FontSize(13.5).TextColor(muted).SingleLine()
+	itemsSig := ui.NewSignalFunc(readItems(), slices.Equal)
+
+	syncCurrent := func() {
+		if ps.outlineKeys {
 			return
 		}
-		ui.Text(c, text).FontSize(13.5).SingleLine()
-	}).Grow(1).Padding(8)
-	ps.outlineKeys = list.Focused()
-	submitted := list.Submitted()
-	if (list.Changed() || submitted) && ps.outlineRow >= 0 && ps.outlineRow < ps.outline.Rows() {
-		a.goToBlock(ps.outline.Item(ps.outlineRow), submitted)
-	}
-}
-
-func headingTree(heads []*doc.Node) ([]string, map[string][]string) {
-	var roots []string
-	kids := map[string][]string{}
-	for _, h := range doc.Outline(heads) {
-		if h.Parent == "" {
-			roots = append(roots, h.ID)
-		} else {
-			kids[h.Parent] = append(kids[h.Parent], h.ID)
+		heads := ps.editor.Headings()
+		if len(heads) == 0 {
+			if selSig.Peek() != "" {
+				selSig.Set("")
+			}
+			return
+		}
+		current := currentHeading(heads, ps.editor.BlockTop, ps.view.Bounds().Y+2*scrollMargin)
+		if selSig.Peek() != current {
+			selSig.Set(current)
 		}
 	}
-	return roots, kids
+	ui.Watch(func() string {
+		a.track()
+		return ps.id
+	}, func(_, _ string) {
+		seedOpen(itemsSig.Peek())
+		syncCurrent()
+	})
+
+	ui.AfterFrame(func() {
+		if a.page != ps {
+			return
+		}
+		next := readItems()
+		seedOpen(next)
+		itemsSig.Set(next)
+		syncCurrent()
+	})
+
+	ui.Show(func() bool {
+		a.track()
+		return len(itemsSig.Get()) == 0
+	}, func() {
+		ui.Text(locales.OutlineEmpty()).Style(s.FontSize(13), s.TextColor(theme.C.TextMuted), s.Padding(22, 18))
+	}, func() {
+		roots := func() []string {
+			a.track()
+			var out []string
+			for _, it := range itemsSig.Get() {
+				if it.parent == "" {
+					out = append(out, it.id)
+				}
+			}
+			return out
+		}
+		children := func(id string) []string {
+			var out []string
+			for _, it := range itemsSig.Get() {
+				if it.parent == id {
+					out = append(out, it.id)
+				}
+			}
+			return out
+		}
+		textOf := func(id string) string {
+			for _, it := range itemsSig.Get() {
+				if it.id == id {
+					return it.text
+				}
+			}
+			return ""
+		}
+		list := ui.Tree(roots, func(id string) string { return id }, children, func(id string, r ui.TreeRow) {
+			ui.Show(func() bool {
+				return textOf(id) == ""
+			}, func() {
+				ui.Text(locales.OutlineUntitledHeading()).Style(
+					s.FontSize(13.5), s.SingleLine(true),
+					s.TextColor(func() s.Color {
+						pal := theme.Of()
+						if r.Selected() {
+							return pal.OnAccent.Alpha(0.75)
+						}
+						return pal.TextMuted
+					}),
+				)
+			}, func() {
+				ui.Text(func() string { return textOf(id) }).Style(s.FontSize(13.5), s.SingleLine(true))
+			})
+		}).Expanded(openSet).Select(selSig).
+			RowLabel(func(id string) string { return textOf(id) }).
+			Style(s.Grow(1), s.Padding(8))
+		list.KeepAccent() // the heading read stays marked while the editor has the keys
+
+		list.OnFocus(func(in bool) {
+			ps.outlineKeys = in
+		})
+		list.OnChange(func() {
+			if id := selSig.Peek(); id != "" {
+				a.goToBlock(id, false)
+			}
+		})
+		list.OnActivate(func(id string) {
+			if id != "" {
+				a.goToBlock(id, true)
+			}
+		})
+	})
 }
 
 const scrollMargin = 24
@@ -195,56 +318,91 @@ const scrollWaitMax = 10
 
 const scrollHold = 5 * time.Second
 
-func (a *App) scrollToBlock(c *ui.Context) {
+func (a *App) scrollToBlock() {
+	a.mountUI()
+	c := ui.Current()
 	ps := a.page
-	if ps.scrollTo == "" {
-		a.holdBlock(c)
+	if ps == nil {
 		return
 	}
-	y, ok := ps.scrollFor(c, ps.scrollTo)
-	if !ok {
-		if ps.scrollWait++; ps.scrollWait > scrollWaitMax {
-			ps.scrollTo = ""
+	ui.AfterFrame(func() {
+		if a.page != ps {
 			return
 		}
-		if a.win != nil {
-			a.win.Invalidate()
+		if ps.scrollTo == "" {
+			a.holdBlock()
+			return
 		}
-		return
-	}
-	ps.scroll.Y = y
-	ps.held, ps.heldUntil, ps.heldAt = ps.scrollTo, c.Now().Add(scrollHold), y
-	ps.scrollTo = ""
+		y, ok := ps.scrollFor(ps.scrollTo)
+		if !ok {
+			if ps.scrollWait++; ps.scrollWait > scrollWaitMax {
+				ps.scrollTo = ""
+				return
+			}
+			ps.view.Repaint()
+			a.touch()
+			return
+		}
+		ps.scrollState().ScrollTo(0, y)
+		ps.held, ps.heldUntil, ps.heldAt = ps.scrollTo, c.Now().Add(scrollHold), y
+		ps.scrollTo = ""
+	})
 }
 
-func (a *App) holdBlock(c *ui.Context) {
+func (a *App) holdBlock() {
+	c := ui.Current()
 	ps := a.page
-	if ps.held == "" {
+	if ps == nil || ps.held == "" {
 		return
 	}
-	atEnd := ps.scroll.Y == ps.scroll.MaxY
-	if c.Now().After(ps.heldUntil) || ps.scroll.Y != ps.heldAt && !(atEnd && ps.heldAt > ps.scroll.MaxY) {
+	scroll := ps.scrollState()
+	scrollY := ps.liveScrollY()
+	maxY := ps.liveMaxY()
+	atEnd := scrollY >= maxY-0.5
+	if c.Now().After(ps.heldUntil) || abs32(scrollY-ps.heldAt) > 1 && !(atEnd && ps.heldAt > maxY) {
 		ps.held = ""
 		return
 	}
-	y, ok := ps.scrollFor(c, ps.held)
+	y, ok := ps.scrollFor(ps.held)
 	if !ok {
 		return
 	}
-	if d := y - ps.scroll.Y; d > -1 && d < 1 || atEnd && y > ps.scroll.MaxY {
-		ps.heldAt = ps.scroll.Y
+	if d := y - scrollY; d > -1 && d < 1 || atEnd && y > maxY {
+		ps.heldAt = scrollY
 		return
 	}
-	ps.scroll.Y, ps.heldAt = y, y
+	scroll.ScrollTo(0, y)
+	ps.heldAt = y
 }
 
-func (ps *pageState) scrollFor(c *ui.Context, id string) (float32, bool) {
+func (ps *pageState) liveScrollY() float32 {
+	if ps.view.Valid() && ps.content.Valid() {
+		v, c := ps.view.Bounds(), ps.content.Bounds()
+		if v.H > 0 && c.H > 0 {
+			return max(v.Y-c.Y, 0)
+		}
+	}
+	return ui.Untrack(ps.scrollState().Y)
+}
+
+func (ps *pageState) liveMaxY() float32 {
+	if ps.view.Valid() && ps.content.Valid() {
+		v, c := ps.view.Bounds(), ps.content.Bounds()
+		if v.H > 0 && c.H > 0 {
+			return max(c.H-v.H, 0)
+		}
+	}
+	return ui.Untrack(ps.scrollState().MaxY)
+}
+
+func (ps *pageState) scrollFor(id string) (float32, bool) {
 	top, ok := ps.editor.BlockTop(id)
-	view := ps.view.Bounds(c)
+	view := ps.view.Bounds()
 	if !ok || view.H == 0 {
 		return 0, false
 	}
-	return max(ps.scroll.Y+top-view.Y-scrollMargin, 0), true
+	scrollY := ps.liveScrollY()
+	return max(scrollY+top-view.Y-scrollMargin, 0), true
 }
 
 func currentHeading(heads []*doc.Node, top func(id string) (float32, bool), line float32) string {

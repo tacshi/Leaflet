@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/cli"
@@ -29,66 +30,96 @@ type commandUI struct {
 
 func commandName() string { return cli.CommandName(mygo.App.Name()) }
 
-func (a *App) commandSettings(c *ui.Context, exe string, moved bool) {
+func (a *App) commandSettings(exe string, moved bool) {
+	a.mountUI()
 	st := &a.external.command
 	if !st.checking && !st.busy && time.Since(st.checked) > 3*time.Second {
 		a.checkCommand(exe)
 	}
-	if !st.status.supported {
-		return
-	}
-	pal := theme.Of(c)
-	name := commandName()
-	label(c, locales.ExternalCommandLine())
-	card(c, "command", func() {
-		s := st.status
-		icon, text, color := "", locales.ExternalCommandDesc(), pal.TextMuted
-		switch {
-		case s.taken != "":
-			icon, text, color = "circle-alert", locales.ExternalCommandTaken(s.taken), pal.WarnText
-		case s.other:
-			icon, text, color = "circle-alert", locales.ExternalCommandOther(), pal.WarnText
-		case s.installed && s.newTerminal:
-			icon, text, color = "check", locales.ExternalCommandOnPath(name), pal.OkText
-		case s.installed:
-			icon, text, color = "check", locales.ExternalCommandInstalled(name), pal.OkText
-		}
-		ui.Row(c).Padding(12, 16).Gap(16).AlignItems(ui.Center).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, locales.ExternalCommandTitle(name)).FontSize(14).FontWeight(500).TextColor(pal.Text)
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					if icon != "" {
-						ui.Icon(c, theme.Icon(icon)).FontSize(13).TextColor(color)
-					}
-					ui.Text(c, text).FontSize(12).TextColor(color).Wrap()
-				})
-			})
-			switch {
-			case st.busy:
-				label := locales.ExternalCommandInstalling()
-				if st.removing {
-					label = locales.ExternalCommandRemoving()
+	ui.Show(func() bool {
+		a.track()
+		return st.status.supported
+	}, func() {
+		name := commandName()
+		label(locales.ExternalCommandLine())
+		card("command", func() {
+			statusInfo := func() (icon, text string, color style.Color) {
+				a.track()
+				pal := theme.Of()
+				s := st.status
+				icon, text, color = "", locales.ExternalCommandDesc(), pal.TextMuted
+				switch {
+				case s.taken != "":
+					icon, text, color = "circle-alert", locales.ExternalCommandTaken(s.taken), pal.WarnText
+				case s.other:
+					icon, text, color = "circle-alert", locales.ExternalCommandOther(), pal.WarnText
+				case s.installed && s.newTerminal:
+					icon, text, color = "check", locales.ExternalCommandOnPath(name), pal.OkText
+				case s.installed:
+					icon, text, color = "check", locales.ExternalCommandInstalled(name), pal.OkText
 				}
-				ui.Button(c.Key("busy"), "").Label(label).Disabled(true).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c).Size(13, 13)
-						ui.Text(c, label).SingleLine()
+				return icon, text, color
+			}
+			ui.Row().Style(style.Padding(12, 16), style.Gap(16), style.Align(style.Center), style.Width(style.Fill)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.Gap(3)).Children(func() {
+					ui.Text(locales.ExternalCommandTitle(name)).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(theme.C.Text))
+					ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.DynamicOn(func() string {
+							ic, _, _ := statusInfo()
+							return ic
+						}, func(ic string) {
+							if ic != "" {
+								ui.Icon(theme.Icon(ic)).Style(style.FontSize(13), style.TextColor(func() style.Color {
+									_, _, c := statusInfo()
+									return c
+								}))
+							}
+						})
+						ui.Text(func() string {
+							_, txt, _ := statusInfo()
+							return txt
+						}).Style(style.FontSize(12), style.TextColor(func() style.Color {
+							_, _, c := statusInfo()
+							return c
+						}))
 					})
 				})
-			case s.installed && !s.other:
-				if button(c, "remove", "", locales.ExternalCommandRemove()).Clicked() {
-					a.changeCommand(exe, true)
+				type actionKey struct {
+					busy, removing, installed, other, hasTaken bool
 				}
-			case s.taken != "":
-			default:
-				label := locales.ExternalCommandInstall()
-				if s.other {
-					label = locales.ExternalUpdate()
-				}
-				if primary(c, "install", "", label).Disabled(moved).Clicked() {
-					a.changeCommand(exe, false)
-				}
-			}
+				ui.DynamicOn(func() actionKey {
+					a.track()
+					s := st.status
+					return actionKey{st.busy, st.removing, s.installed, s.other, s.taken != ""}
+				}, func(k actionKey) {
+					switch {
+					case k.busy:
+						lbl := locales.ExternalCommandInstalling()
+						if k.removing {
+							lbl = locales.ExternalCommandRemoving()
+						}
+						ui.Button("").Key("busy").Label(lbl).Disabled(true).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								ui.Spinner().Style(style.Width(13), style.Height(13))
+								ui.Text(lbl).Style(style.SingleLine(true))
+							})
+						})
+					case k.installed && !k.other:
+						button("remove", "", locales.ExternalCommandRemove()).OnClick(func() {
+							a.changeCommand(exe, true)
+						})
+					case k.hasTaken:
+					default:
+						lbl := locales.ExternalCommandInstall()
+						if k.other {
+							lbl = locales.ExternalUpdate()
+						}
+						primary("install", "", lbl).Disabled(moved).OnClick(func() {
+							a.changeCommand(exe, false)
+						})
+					}
+				})
+			})
 		})
 	})
 }
@@ -136,6 +167,9 @@ func (a *App) checkCommand(exe string) {
 func (a *App) changeCommand(exe string, remove bool) {
 	st := &a.external.command
 	st.busy, st.removing = true, remove
+	if a.revSig != nil {
+		a.touch()
+	}
 	name := commandName()
 	prompt := locales.ExternalCommandPrompt(name)
 	go func() {

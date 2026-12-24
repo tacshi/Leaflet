@@ -41,7 +41,12 @@ func (a *App) watchSystemAudio() {
 func (a *App) syncSystemAudio() (playing bool) {
 	audio, ok := a.heardAudio()
 	if !ok {
-		a.now = nowPlaying{}
+		if a.now != (nowPlaying{}) {
+			a.now = nowPlaying{}
+			if a.revSig != nil {
+				a.touch()
+			}
+		}
 	}
 	if !ok || a.now.rec == "" {
 		if a.systemAudio.block != "" {

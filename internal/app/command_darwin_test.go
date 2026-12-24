@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/locales"
 )
 
@@ -24,7 +22,7 @@ func TestCommandSettings(t *testing.T) {
 	a := templatesApp(t)
 	posted := make(chan func(), 4)
 	a.post = func(fn func()) { posted <- fn }
-	tt := ui.NewTester(func(c *ui.Context) { a.commandSettings(c, exe, false) }, 700, 200)
+	tt := newTester(t, func() { a.commandSettings(exe, false) }, 700, 200)
 	tt.Frame()
 	(<-posted)()
 	tt.Frame()

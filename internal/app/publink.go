@@ -35,6 +35,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	codeeditor "github.com/egoist/mygo/ui/editor"
 	"golang.org/x/text/cases"
@@ -363,6 +364,9 @@ func (a *App) pubFailed(p *pubLink, why string) {
 	}
 	p.close()
 	a.pullStops(p.page)
+	if a.revSig != nil {
+		a.touch()
+	}
 	if d := &a.dialogs; !d.shareOpen || d.sharePage != p.page {
 		a.toastAction(locales.PubLinkStopped(a.pageTitleOf(p.page)), locales.PageShare(), func() { a.openShare(p.page) })
 	}
@@ -788,7 +792,7 @@ func pageLook(pal *theme.Palette) string {
 		{"fg", pal.Text}, {"muted", pal.TextMuted}, {"bg", pal.Surface}, {"line", pal.Border}, {"code", pal.Code},
 		{"link", pal.Accent}, {"th", pal.Ground},
 	} {
-		b.WriteString("--" + v[0].(string) + ":" + cssColor(v[1].(ui.Color)) + ";")
+		b.WriteString("--" + v[0].(string) + ":" + cssColor(v[1].(style.Color)) + ";")
 	}
 	for _, tone := range doc.CalloutTones {
 		bg, border, fg, _ := editor.CalloutLook(tone, pal)
@@ -809,7 +813,7 @@ func pageLook(pal *theme.Palette) string {
 	return b.String()
 }
 
-func cssColor(c ui.Color) string {
+func cssColor(c style.Color) string {
 	if c.A == 255 {
 		return hexOf(c)
 	}

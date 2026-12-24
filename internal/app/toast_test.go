@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/store"
@@ -12,8 +13,8 @@ import (
 func TestActionToastsAlikeShowApart(t *testing.T) {
 	a := &App{}
 	var undone []int
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.toastView(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { a.toastView() })
 	}, 600, 400)
 	a.toastAction("Deleted “Untitled”", "Undo", func() { undone = append(undone, 1) })
 	a.toastAction("Deleted “Untitled”", "Undo", func() { undone = append(undone, 2) })

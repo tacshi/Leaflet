@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/locales"
 )
 
@@ -97,8 +95,8 @@ func TestConnectOpensTheInstallLinkAgain(t *testing.T) {
 	soon := time.Now().Add(time.Second).UnixNano()
 	a.external.waitUntil.Store(soon)
 	dir := t.TempDir()
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.agentRow(c, s, "/Applications/Leaflet.app/Contents/MacOS/Leaflet", dir, false, true)
+	tt := newTester(t, func() {
+		a.agentRow(s, "/Applications/Leaflet.app/Contents/MacOS/Leaflet", dir, false, true)
 	}, 700, 100)
 	tt.Frame()
 	if !tt.HasText(locales.ExternalFinishIn("Cursor")) {
@@ -127,7 +125,7 @@ func TestAgentRowConnectedBeforeUse(t *testing.T) {
 		{agentStatus{app: app, installed: true, entry: entry}, locales.ExternalAdded("Claude Desktop")},
 		{agentStatus{app: app, installed: true, entry: entry, connected: time.Now()}, locales.ExternalConnected()},
 	} {
-		tt := ui.NewTester(func(c *ui.Context) { a.agentRow(c, tc.s, exe, dir, false, true) }, 700, 100)
+		tt := newTester(t, func() { a.agentRow(tc.s, exe, dir, false, true) }, 700, 100)
 		tt.Frame()
 		if !tt.HasText(tc.want) {
 			t.Errorf("connected at %v: row %v, want %q", tc.s.connected, tt.Texts(), tc.want)

@@ -6,16 +6,36 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/netimage"
 
 	"leaflet/internal/doc"
 	"leaflet/internal/recording"
+	"leaflet/internal/store"
 	"leaflet/internal/theme"
 	"leaflet/internal/web"
 	"leaflet/internal/webpage"
 	"leaflet/locales"
 )
+
+func (a *App) ensureMounted() {
+	if currentApp() == a {
+		a.ensureUI()
+		return
+	}
+	a.mountUI()
+}
+
+func (a *App) liveNode(n *doc.Node) *doc.Node {
+	if a.page != nil && a.page.editor != nil && n != nil {
+		if f := a.page.editor.Content.Find(n.ID); f != nil {
+			return f
+		}
+	}
+	return n
+}
 
 type webAnswers[T any] struct {
 	answers map[string]T
@@ -48,6 +68,9 @@ func (w *webAnswers[T]) get(a *App, key string, ask func() (T, error), got func(
 		w.answers[key] = v
 		got(v)
 	})
+	if ans, ok := w.answers[key]; ok {
+		return ans
+	}
 	return zero
 }
 
@@ -99,222 +122,416 @@ func (a *App) keepLinkInfo(pageID, link string, info web.LinkInfo) {
 	}
 }
 
-func cardButton(c *ui.Context, key, label string) ui.Element {
-	pal := theme.Of(c)
-	b := ui.ButtonBase(c.Key(key)).FillWidth().Radius(8).Border(1, pal.Divider).Background(pal.Surface).
-		Cursor(ui.CursorPointer).AlignItems(ui.Center).Clip().Label(label)
-	if b.Hovered() {
-		b.Background(pal.Hover.Over(pal.Surface))
-	}
-	return b
+func cardButton[V ui.StringValue](key string, label V) ui.Element {
+	return ui.ButtonBase().Key(key).Style(
+		style.Width(style.Fill), style.Radius(8), style.BorderWidth(1),
+		style.Cursor(style.CursorPointer), style.Align(style.Center), style.Overflow(style.Clip),
+		style.Dynamic(func() style.Attr {
+			pal := theme.Of()
+			return style.Of(
+				style.BorderColor(pal.Divider),
+				style.Background(pal.Surface),
+				style.Hover(style.Background(pal.Hover.Over(pal.Surface))),
+			)
+		}),
+	).Label(label)
 }
 
-func (a *App) linkPreviewBlock(c *ui.Context, n *doc.Node) {
+func (a *App) linkPreviewBlock(n *doc.Node) {
+	a.ensureMounted()
 	pageID := ""
 	if a.page != nil {
 		pageID = a.page.id
 	}
-	a.linkPreviewBlockFor(c, n, pageID, nil)
+	a.linkPreviewBlockFor(n, pageID, nil)
 }
 
-func (a *App) linkPreviewBlockFor(c *ui.Context, n *doc.Node, pageID string, redraw func()) {
-	pal := theme.Of(c)
-	link := n.Str("url")
-	info := web.LinkInfo{Title: n.Str("title"), Description: n.Str("description"), Image: n.Str("image"), Site: n.Str("site")}
-	if info.Title == "" {
-		info = a.linkInfoFor(pageID, link, redraw)
+type linkPreviewState struct {
+	link, title, desc, image, site string
+	height                         float32
+}
+
+func (a *App) linkPreviewBlockFor(n *doc.Node, pageID string, redraw func()) {
+	a.ensureMounted()
+	if n == nil {
+		return
 	}
-	site := info.Site
-	if u, err := url.Parse(link); err == nil && site == "" {
-		site = strings.TrimPrefix(u.Hostname(), "www.")
-	}
-	title := info.Title
-	if title == "" {
-		title = link
-	}
-	height := float32(64)
-	if info.Description != "" || info.Image != "" {
-		height = 96
-	}
-	b := cardButton(c, "link:"+n.ID, title).Height(height)
-	b.Children(func() {
-		ui.Column(c).Grow(1).FillHeight().Padding(12, 14).Gap(4).Children(func() {
-			ui.Text(c, title).FontWeight(600).FontSize(14.5).TextColor(pal.Text).SingleLine()
-			if info.Description != "" {
-				ui.Text(c, info.Description).FontSize(13).TextColor(pal.TextMuted).MaxLines(2)
-			}
-			ui.Spacer(c)
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, theme.Icon("globe")).FontSize(12).TextColor(pal.TextMuted)
-				ui.Text(c, site).FontSize(12).TextColor(pal.TextMuted).SingleLine()
-			})
-		})
-		if _, failed := a.images.get(c, info.Image, cardSide); info.Image != "" && !failed {
-			netimage.Image(c, info.Image, netimage.Options{MaxSide: cardSide, Placeholder: pal.Ground}).Size(150, 96)
+	id := n.ID
+	ui.DynamicOn(func() linkPreviewState {
+		a.track()
+		cur := a.liveNode(n)
+		link := cur.Str("url")
+		info := web.LinkInfo{
+			Title:       cur.Str("title"),
+			Description: cur.Str("description"),
+			Image:       cur.Str("image"),
+			Site:        cur.Str("site"),
 		}
+		if info.Title == "" {
+			info = a.linkInfoFor(pageID, link, redraw)
+		}
+		site := info.Site
+		if u, err := url.Parse(link); err == nil && site == "" {
+			site = strings.TrimPrefix(u.Hostname(), "www.")
+		}
+		title := info.Title
+		if title == "" {
+			title = link
+		}
+		height := float32(64)
+		if info.Description != "" || info.Image != "" {
+			height = 96
+		}
+		return linkPreviewState{
+			link:   link,
+			title:  title,
+			desc:   info.Description,
+			image:  info.Image,
+			site:   site,
+			height: height,
+		}
+	}, func(st linkPreviewState) {
+		b := cardButton("link:"+id, st.title).Style(style.Height(st.height))
+		b.Children(func() {
+			ui.Column().Style(style.Grow(1), style.Height(style.Fill), style.Padding(12, 14), style.Gap(4)).Children(func() {
+				ui.Text(st.title).Style(style.FontWeight(600), style.FontSize(14.5), style.TextColor(theme.C.Text), style.SingleLine(true))
+				if st.desc != "" {
+					ui.Text(st.desc).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted), style.MaxLines(2))
+				}
+				ui.Spacer()
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Icon(theme.Icon("globe")).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted))
+					ui.Text(st.site).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted), style.SingleLine(true))
+				})
+			})
+			if st.image != "" {
+				imgURL := st.image
+				ui.Show(func() bool {
+					_, failed := a.images.get(imgURL, cardSide)
+					return !failed
+				}, func() {
+					netimage.Image(imgURL, netimage.Options{MaxSide: cardSide, Placeholder: style.Palette.Surface}).
+						Key("img:"+imgURL).
+						Style(style.Width(150), style.Height(96), style.NoShrink(true))
+				})
+			}
+		})
+		b.OnClick(func() {
+			openLink(st.link)
+		})
 	})
-	if b.Clicked() {
-		openLink(link)
-	}
 }
 
 func humanSize(n int64) string { return webpage.FileSize(n) }
 
 func audioFile(n *doc.Node) bool {
-	return n.Type == "file" && doc.FilePreviewKind(n.Str("name"), n.Str("mime")) == doc.FileAudio
+	return n != nil && n.Type == "file" && doc.FilePreviewKind(n.Str("name"), n.Str("mime")) == doc.FileAudio
 }
 
-func (a *App) audioBlock(c *ui.Context, n *doc.Node) {
-	pal := theme.Of(c)
-	id := n.ID
-	file, found := a.fileByID(n.Str("file_id"))
-	name := n.Str("name")
-	if name == "" {
-		name = locales.CardFile()
+func (a *App) audioBlock(n *doc.Node) {
+	a.ensureMounted()
+	if n == nil {
+		return
 	}
-	failed := a.fileFailed[id]
-	heard := a.now.block == id && a.videos[id] != nil
-	ui.Column(c.Key("file-block:"+id)).FillWidth().Padding(14, 16).Gap(12).Radius(10).Border(1, pal.Divider).Background(pal.Surface).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(30, 30).Radius(999).Center().Background(pal.AccentSoft).Children(func() {
-				ui.Icon(c, theme.Icon("audio-lines")).FontSize(15).TextColor(pal.AccentText)
+	c := ui.Current()
+	id := n.ID
+	ui.OnCleanup(func() {
+		if a.page == nil || !a.page.editor.HasBlock(id) {
+			a.closePlayer(id)
+		}
+	})
+
+	tick := ui.NewSignal(0)
+	ui.Show(func() bool {
+		a.track()
+		tick.Get()
+		return a.now.block == id && a.videos[id] != nil && !a.fileNow.paused && a.fileNow.length > 0
+	}, func() {
+		every(c, lineTick, func() {
+			tick.Set(tick.Peek() + 1)
+		})
+	})
+
+	nameOf := func() string {
+		cur := a.liveNode(n)
+		name := cur.Str("name")
+		if name == "" {
+			return locales.CardFile()
+		}
+		return name
+	}
+
+	ui.Column().Key("file-block:"+id).Style(
+		style.Width(style.Fill), style.Padding(14, 16), style.Gap(12), style.Radius(10),
+		style.BorderWidth(1), style.BorderColor(theme.C.Divider), style.Background(theme.C.Surface),
+	).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(
+				style.Width(30), style.Height(30), style.Radius(999),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Background(theme.C.AccentSoft),
+			).Children(func() {
+				ui.Icon(theme.Icon("audio-lines")).Style(style.FontSize(15), style.TextColor(theme.C.AccentText))
 			})
-			ui.Column(c).Grow(1).Children(func() {
-				ui.Text(c, name).FontSize(14).FontWeight(600).TextColor(pal.Text).SingleLine()
-				status := locales.CardNotOnDevice()
-				switch {
-				case a.rec.TranscribingFiles[id] != "":
-					status = locales.RecTranscribing()
-				case found:
-					status = webpage.FileDetail(file.Name, file.SizeBytes)
-					if engine := recording.EngineName(n.Str(doc.TranscribedBy)); engine != "" && strings.TrimSpace(n.Str("notes")) != "" {
-						status = locales.CardTranscribedBy(status, engine)
+			ui.Column().Style(style.Grow(1)).Children(func() {
+				ui.Text(func() string {
+					a.track()
+					return nameOf()
+				}).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(theme.C.Text), style.SingleLine(true))
+				ui.Text(func() string {
+					a.track()
+					cur := a.liveNode(n)
+					file, found := a.fileByID(cur.Str("file_id"))
+					switch {
+					case a.rec != nil && a.rec.TranscribingFiles[id] != "":
+						return locales.RecTranscribing()
+					case found:
+						status := webpage.FileDetail(file.Name, file.SizeBytes)
+						if engine := recording.EngineName(cur.Str(doc.TranscribedBy)); engine != "" && strings.TrimSpace(cur.Str("notes")) != "" {
+							status = locales.CardTranscribedBy(status, engine)
+						}
+						return status
+					default:
+						return locales.CardNotOnDevice()
 					}
-				}
-				ui.Text(c, status).FontSize(12).TextColor(pal.TextMuted)
+				}).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted))
 			})
 			var more ui.Element
-			tools(c, func() {
-				icon, label := "play", locales.CardPlayFile(name)
-				switch {
-				case failed:
-					icon, label = "paperclip", locales.CardOpenFile(name)
-				case heard && !a.fileNow.paused:
-					icon, label = "pause", locales.CommonPause()
-				}
-				play := iconButton(c, "play", icon, label).Disabled(!found)
-				if play.Clicked() {
-					if failed {
-						a.openFile(file)
-					} else {
-						a.toggleFile(n)
+			tools(func() {
+				playLabel := func() string {
+					a.track()
+					tick.Get()
+					name := nameOf()
+					switch {
+					case a.fileFailed[id]:
+						return locales.CardOpenFile(name)
+					case a.now.block == id && a.videos[id] != nil && !a.fileNow.paused:
+						return locales.CommonPause()
+					default:
+						return locales.CardPlayFile(name)
 					}
 				}
-				more = iconButton(c, "more", "ellipsis", locales.CardActions())
+				play := ui.Button("").Key("play").Label(playLabel).Tooltip(playLabel).Style(style.Padding(6)).
+					Disabled(func() bool {
+						a.track()
+						_, found := a.fileByID(a.liveNode(n).Str("file_id"))
+						return !found
+					})
+				play.Children(func() {
+					ui.Icon(func() *ui.SVG {
+						a.track()
+						tick.Get()
+						switch {
+						case a.fileFailed[id]:
+							return theme.Icon("paperclip")
+						case a.now.block == id && a.videos[id] != nil && !a.fileNow.paused:
+							return theme.Icon("pause")
+						default:
+							return theme.Icon("play")
+						}
+					}).Style(style.FontSize(16))
+				})
+				play.OnClick(func() {
+					cur := a.liveNode(n)
+					if a.fileFailed[id] {
+						if file, found := a.fileByID(cur.Str("file_id")); found {
+							a.openFile(file)
+						}
+					} else {
+						a.toggleFile(cur)
+					}
+				})
+				more = iconButton("more", "ellipsis", locales.CardActions())
 			})
-			more.PopoverMenuButton(func(m *ui.Menu) { a.fileMenu(c, m, n) }, endMenu)
+			more.PopoverMenuButton(func(m *ui.Menu) { a.fileMenu(m, a.liveNode(n)) }, endMenu)
 		})
-		if failed {
-			ui.Text(c, locales.CardCannotPlay()).FontSize(12.5).TextColor(pal.TextMuted)
-		}
-		if heard {
-			sec, length, _ := a.playhead(c, id)
-			a.playerBar(c, seconds(sec), seconds(length), func(t time.Duration) { a.seekFile(id, t) })
-		}
-		a.videoNotes(c, n, false)
+		ui.Show(func() bool {
+			a.track()
+			return a.fileFailed[id]
+		}, func() {
+			ui.Text(locales.CardCannotPlay()).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted))
+		})
+		ui.Show(func() bool {
+			a.track()
+			return a.now.block == id && a.videos[id] != nil
+		}, func() {
+			a.playerBarFunc(
+				func() time.Duration {
+					a.track()
+					tick.Get()
+					sec, _, _ := a.playhead(id)
+					return seconds(sec)
+				},
+				func() time.Duration {
+					a.track()
+					tick.Get()
+					_, length, _ := a.playhead(id)
+					return seconds(length)
+				},
+				func(t time.Duration) { a.seekFile(id, t) },
+			)
+		})
+		a.videoNotes(n, false)
 	})
 }
 
-func (a *App) fileBlock(c *ui.Context, n *doc.Node, width float32) {
+func (a *App) fileBlock(n *doc.Node, width float32) {
+	a.ensureMounted()
+	if n == nil {
+		return
+	}
 	if audioFile(n) {
-		a.audioBlock(c, n)
+		a.audioBlock(n)
 		return
 	}
-	block := ui.Column(c.Key("file-block:" + n.ID)).Gap(12).FillWidth()
-	hovered := block.Hovered()
+	id := n.ID
+	ui.OnCleanup(func() {
+		if a.page == nil || !a.page.editor.HasBlock(id) {
+			a.closePlayer(id)
+		}
+	})
+	hovered := ui.NewSignal(false)
+	block := ui.Column().Key("file-block:"+n.ID).Style(style.Gap(12), style.Width(style.Fill)).
+		OnHover(func(in bool) { hovered.Set(in) })
 	block.Children(func() {
-		a.fileHead(c, n, width, hovered)
-		a.videoNotes(c, n, hovered)
+		a.fileHead(n, width, hovered)
+		a.videoNotesView(n, hovered.Get)
 	})
 }
 
-func (a *App) fileHead(c *ui.Context, n *doc.Node, width float32, hovered bool) {
-	pal := theme.Of(c)
-	file, found := a.fileByID(n.Str("file_id"))
-	if !found {
-		name := n.Str("name")
-		if name == "" {
-			name = locales.CardFile()
-		}
-		a.fileCard(c, cardButton(c, "file:"+n.ID, name).Opacity(0.7), "paperclip", name, -1, pal)
-		return
-	}
-	kind := doc.FilePreviewKind(file.Name, file.MimeType)
-	media := kind == doc.FileAudio || kind == doc.FileVideo
-	wv := a.videos[n.ID]
-	failed := a.fileFailed[n.ID]
-	icon, label := "paperclip", locales.CardOpenFile(file.Name)
-	if media && !failed {
-		icon, label = "play", locales.CardPlayFile(file.Name)
-	}
-	if wv == nil || kind != doc.FileVideo {
-		ui.Row(c.Key("file-head")).FillWidth().Children(func() {
-			b := cardButton(c, "file:"+n.ID, label)
-			a.fileCard(c, b, icon, file.Name, file.SizeBytes, pal)
-			if b.Clicked() {
-				switch {
-				case failed:
-					a.openFile(file)
-				case media:
-					a.playFile(n, 0)
-				default:
-					a.previewFile(file)
-				}
-			}
-			more := iconButton(c, "more", "ellipsis", locales.CardActions()).Absolute().Top(10).Right(10).
-				Opacity(map[bool]float32{true: 1, false: 0}[hovered])
-			more.PopoverMenuButton(func(m *ui.Menu) { a.fileMenu(c, m, n) }, endMenu)
-		})
-	}
-	if failed {
-		ui.Text(c, locales.CardCannotPlay()).FontSize(12.5).TextColor(pal.TextMuted)
-	}
-	if a.rec.TranscribingFiles[n.ID] != "" {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).Size(12, 12)
-			ui.Text(c, locales.RecTranscribing()).FontSize(12.5).TextColor(pal.TextMuted)
-		})
-	}
-	if wv != nil {
-		ui.WebView(c, wv).Height(width * 9 / 16).FillWidth().Radius(8)
-	}
+type fileHeadCardState struct {
+	found  bool
+	file   store.File
+	name   string
+	failed bool
+	show   bool
 }
 
-func (a *App) fileMenu(c *ui.Context, m *ui.Menu, n *doc.Node) {
-	file, found := a.fileByID(n.Str("file_id"))
-	if m.Item(locales.CardOpenExternally()).Disabled(!found).Chosen() {
-		a.openFile(file)
+func (a *App) fileHead(n *doc.Node, width float32, hovered *ui.Signal[bool]) {
+	id := n.ID
+	ui.DynamicOn(func() fileHeadCardState {
+		a.track()
+		cur := a.liveNode(n)
+		file, found := a.fileByID(cur.Str("file_id"))
+		if !found {
+			name := cur.Str("name")
+			if name == "" {
+				name = locales.CardFile()
+			}
+			return fileHeadCardState{name: name, show: true}
+		}
+		kind := doc.FilePreviewKind(file.Name, file.MimeType)
+		show := a.videos[id] == nil || kind != doc.FileVideo
+		return fileHeadCardState{
+			found:  true,
+			file:   file,
+			failed: a.fileFailed[id],
+			show:   show,
+		}
+	}, func(st fileHeadCardState) {
+		if !st.found {
+			a.fileCard(cardButton("file:"+id, st.name).Style(style.Opacity(0.7)), "paperclip", st.name, -1)
+			return
+		}
+		if !st.show {
+			return
+		}
+		kind := doc.FilePreviewKind(st.file.Name, st.file.MimeType)
+		media := kind == doc.FileAudio || kind == doc.FileVideo
+		icon, label := "paperclip", locales.CardOpenFile(st.file.Name)
+		if media && !st.failed {
+			icon, label = "play", locales.CardPlayFile(st.file.Name)
+		}
+		ui.Row().Key("file-head").Style(style.Width(style.Fill)).Children(func() {
+			b := cardButton("file:"+id, label)
+			a.fileCard(b, icon, st.file.Name, st.file.SizeBytes)
+			b.OnClick(func() {
+				switch {
+				case st.failed:
+					a.openFile(st.file)
+				case media:
+					a.playFile(a.liveNode(n), 0)
+				default:
+					a.previewFile(st.file)
+				}
+			})
+			more := iconButton("more", "ellipsis", locales.CardActions()).Style(
+				style.Position(style.Absolute), style.Top(10), style.Right(10),
+				style.Opacity(func() float32 {
+					if hovered.Get() {
+						return 1
+					}
+					return 0
+				}),
+			).IgnoreInput(func() bool { return !hovered.Get() })
+			more.PopoverMenuButton(func(m *ui.Menu) { a.fileMenu(m, a.liveNode(n)) }, endMenu)
+		})
+	})
+
+	ui.Show(func() bool {
+		a.track()
+		_, found := a.fileByID(a.liveNode(n).Str("file_id"))
+		return found && a.fileFailed[id]
+	}, func() {
+		ui.Text(locales.CardCannotPlay()).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted))
+	})
+
+	ui.Show(func() bool {
+		a.track()
+		_, found := a.fileByID(a.liveNode(n).Str("file_id"))
+		return found && a.rec != nil && a.rec.TranscribingFiles[id] != ""
+	}, func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Spinner().Style(style.Width(12), style.Height(12))
+			ui.Text(locales.RecTranscribing()).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted))
+		})
+	})
+
+	ui.DynamicOn(func() *mygo.WebView {
+		a.track()
+		_, found := a.fileByID(a.liveNode(n).Str("file_id"))
+		if !found {
+			return nil
+		}
+		return a.videos[id]
+	}, func(wv *mygo.WebView) {
+		if wv != nil {
+			ui.WebView(wv).Style(style.Height(width*9/16), style.Width(style.Fill), style.Radius(8))
+		}
+	})
+}
+
+func (a *App) fileMenu(m *ui.Menu, n *doc.Node) {
+	if n == nil {
+		return
 	}
+	file, found := a.fileByID(n.Str("file_id"))
+	m.Item(locales.CardOpenExternally()).Disabled(!found).OnClick(func() {
+		a.openFile(file)
+	})
 	label := locales.VideoAddNotes()
 	if strings.TrimSpace(n.Str("notes")) != "" {
 		label = locales.VideoEditNotes()
 	}
-	if m.Item(label).Disabled(!a.canChangePage()).Chosen() {
+	m.Item(label).Disabled(!a.canChangePage()).OnClick(func() {
 		a.dialogs.openVideoNotes(n)
-	}
+		if a.revSig != nil {
+			a.touch()
+		}
+	})
 	if doc.HasSpeakers(n.Str("notes"), doc.SpeakerNamesOf(n)) {
 		hidden := n.Bool(doc.SpeakersHidden)
 		label := locales.CardHideSpeakers()
 		if hidden {
 			label = locales.CardShowSpeakers()
 		}
-		if m.Item(label).Disabled(!a.canChangePage()).Chosen() {
+		m.Item(label).Disabled(!a.canChangePage()).OnClick(func() {
 			a.setSpeakersHidden(n.ID, !hidden)
-		}
+		})
 	}
 	if found && strings.TrimSpace(n.Str("notes")) != "" {
 		if kind := doc.FilePreviewKind(file.Name, file.MimeType); kind == doc.FileAudio || kind == doc.FileVideo {
-			a.transcriptMenu(c, m, n, file.Name)
+			a.transcriptMenu(m, n, file.Name)
 		}
 	}
 	if !found || !doc.Transcribable(file.Name, file.MimeType) {
@@ -325,9 +542,13 @@ func (a *App) fileMenu(c *ui.Context, m *ui.Menu, n *doc.Node) {
 	if notes {
 		label = locales.RecTranscribeAgain()
 	}
-	a.transcribeItem(m, a.openPageID(), label, !a.canChangePage() || a.rec.TranscribingFiles[n.ID] != "", func(provider string) {
+	busy := a.rec != nil && a.rec.TranscribingFiles[n.ID] != ""
+	a.transcribeItem(m, a.openPageID(), label, !a.canChangePage() || busy, func(provider string) {
 		if notes {
 			a.fileToTranscribe, a.fileTranscribeWith = n.ID, provider
+			if a.revSig != nil {
+				a.touch()
+			}
 		} else {
 			a.transcribeFile(n.ID, provider)
 		}
@@ -347,26 +568,36 @@ func (a *App) setSpeakersHidden(id string, hidden bool) {
 			}
 		}
 	})
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
-func (a *App) transcriptMenu(c *ui.Context, m *ui.Menu, n *doc.Node, name string) {
+func (a *App) transcriptMenu(m *ui.Menu, n *doc.Node, name string) {
+	c := ui.Current()
 	notes, names, hidden := n.Str("notes"), doc.SpeakerNamesOf(n), n.Bool(doc.SpeakersHidden)
-	if m.Item(locales.RecCopyTranscript()).Chosen() {
+	m.Item(locales.RecCopyTranscript()).OnClick(func() {
 		c.WriteClipboard(doc.NotesText(notes, names, hidden))
 		c.Toast(locales.CommonCopied())
-	}
+	})
 	edit := a.canChangePage()
-	if m.Item(locales.RecInsertTranscript()).Disabled(!edit).Chosen() {
+	m.Item(locales.RecInsertTranscript()).Disabled(!edit).OnClick(func() {
 		nodes := doc.NotesBlocks(notes, names, hidden)
 		a.page.editor.Edit(func(content *doc.Content) { _ = content.Insert(doc.Position{After: n.ID}, nodes...) })
-	}
-	if m.Item(locales.RecSummarize()).Disabled(!edit || !a.hub.Available()).Chosen() {
+		if a.revSig != nil {
+			a.touch()
+		}
+	})
+	m.Item(locales.RecSummarize()).Disabled(!edit || a.hub == nil || !a.hub.Available()).OnClick(func() {
 		a.openPageAgent()
 		a.hub.Chat(a.page.id, locales.RecSummarizePrompt(name), []string{n.ID})
-	}
-	if m.Item(locales.CardFollowAlong()).Checked(a.followOn()).Chosen() {
+		if a.revSig != nil {
+			a.touch()
+		}
+	})
+	m.Item(locales.CardFollowAlong()).Checked(a.followOn()).OnClick(func() {
 		a.setFollow(!a.followOn())
-	}
+	})
 }
 
 func (a *App) speakerMenu(m *ui.Menu, n *doc.Node, l doc.NoteLine) {
@@ -376,19 +607,27 @@ func (a *App) speakerMenu(m *ui.Menu, n *doc.Node, l doc.NoteLine) {
 	}
 	m.Submenu(locales.CardChangeSpeaker(), func(m *ui.Menu) {
 		for _, s := range speakers {
-			if m.Item(s).Checked(s == l.Speaker).Chosen() {
+			m.Item(s).Checked(s == l.Speaker).OnClick(func() {
 				a.editSpeakers(n.ID, func(notes string, names []string) (string, []string) {
 					return doc.SetLineSpeaker(notes, names, l.Line, s)
 				})
-			}
+			})
 		}
 		m.Separator()
-		if m.Item(locales.CardNewSpeaker()).Chosen() {
+		m.Item(locales.CardNewSpeaker()).OnClick(func() {
 			a.dialogs.openSpeaker(n.ID, "", l.Line)
-		}
+			if a.revSig != nil {
+				a.touch()
+			}
+		})
 	})
-	if l.Speaker != "" && m.Item(locales.CardRenameSpeaker(l.Speaker)).Chosen() {
-		a.dialogs.openSpeaker(n.ID, l.Speaker, l.Line)
+	if l.Speaker != "" {
+		m.Item(locales.CardRenameSpeaker(l.Speaker)).OnClick(func() {
+			a.dialogs.openSpeaker(n.ID, l.Speaker, l.Line)
+			if a.revSig != nil {
+				a.touch()
+			}
+		})
 	}
 	m.Separator()
 }
@@ -404,22 +643,32 @@ func (a *App) editSpeakers(id string, edit func(notes string, names []string) (s
 			doc.SetSpeakerNames(n, names)
 		}
 	})
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (d *dialogs) openSpeaker(block, from string, line int) {
 	d.speakerOpen, d.speakerBlock, d.speakerFrom, d.speakerLine, d.speakerName = true, block, from, line, from
+	d.touch()
 }
 
-func (a *App) speakerDialog(c *ui.Context) {
+func (a *App) speakerDialog() {
+	a.ensureMounted()
 	d := &a.dialogs
-	title := locales.CardNewSpeaker()
-	if d.speakerFrom != "" {
-		title = locales.CardRenameSpeaker(d.speakerFrom)
-	}
-	dialog(c, &d.speakerOpen, 380, func() {
-		dialogHeader(c, title, "", &d.speakerOpen)
-		ui.Column(c).Padding(0, 20, 20).Gap(12).Children(func() {
+	dialog(&d.speakerOpen, 380, func() {
+		dialogHeader(func() string {
+			a.track()
+			if d.speakerFrom != "" {
+				return locales.CardRenameSpeaker(d.speakerFrom)
+			}
+			return locales.CardNewSpeaker()
+		}, "", &d.speakerOpen)
+		ui.Column().Style(style.Padding(0, 20, 20), style.Gap(12)).Children(func() {
 			save := func() {
+				if doc.CleanSpeakerName(d.speakerName) == "" {
+					return
+				}
 				d.speakerOpen = false
 				block, from, line, name := d.speakerBlock, d.speakerFrom, d.speakerLine, d.speakerName
 				a.editSpeakers(block, func(notes string, names []string) (string, []string) {
@@ -428,19 +677,25 @@ func (a *App) speakerDialog(c *ui.Context) {
 					}
 					return doc.SetLineSpeaker(notes, names, line, name)
 				})
+				a.touch()
 			}
-			in := field(c, "speaker", &d.speakerName, locales.CardSpeakerName()).AutoFocus()
-			if in.Submitted() {
+			in := field("speaker", &d.speakerName, locales.CardSpeakerName())
+			in.OnSubmit(func() {
 				save()
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
+			})
+			in.AutoFocus()
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spacer()
+				button("cancel", "", locales.CommonCancel()).OnClick(func() {
 					d.speakerOpen = false
-				}
-				if primary(c, "save", "", locales.CommonSave()).Disabled(doc.CleanSpeakerName(d.speakerName) == "").Clicked() {
+					a.touch()
+				})
+				primary("save", "", locales.CommonSave()).Disabled(func() bool {
+					a.track()
+					return doc.CleanSpeakerName(d.speakerName) == ""
+				}).OnClick(func() {
 					save()
-				}
+				})
 			})
 		})
 	})
@@ -453,34 +708,47 @@ func (a *App) transcribeFile(id, provider string) {
 	if err := a.pageCore().TranscribeFile(a.page.id, id, a.sttFor(a.page.id, provider), a.online && !a.settings.WorkOffline); err != nil {
 		a.toast(err.Error())
 	}
-}
-
-func (a *App) replaceNotesAlert(c *ui.Context) {
-	if a.fileToTranscribe == "" {
-		return
-	}
-	open := true
-	if ui.AlertDialog(c, &open, locales.RecReplaceNotesTitle(), locales.RecReplaceNotesMessage(),
-		locales.CommonCancel(), locales.RecReplaceNotesAction()) == 1 {
-		a.transcribeFile(a.fileToTranscribe, a.fileTranscribeWith)
-	}
-	if !open {
-		a.fileToTranscribe = ""
+	if a.revSig != nil {
+		a.touch()
 	}
 }
 
-func (a *App) fileCard(c *ui.Context, b ui.Element, icon, name string, size int64, pal *theme.Palette) {
-	b.Padding(10, 14).Gap(12).Children(func() {
-		ui.Row(c).Size(36, 36).Center().Radius(8).Background(pal.Ground).Children(func() {
-			ui.Icon(c, theme.Icon(icon)).FontSize(17).TextColor(pal.Icon)
+func (a *App) replaceNotesAlert() {
+	a.ensureMounted()
+	confirmAlert(
+		func() bool { return a.fileToTranscribe != "" },
+		locales.RecReplaceNotesTitle(),
+		locales.RecReplaceNotesMessage(),
+		locales.RecReplaceNotesAction(),
+		func() {
+			id, provider := a.fileToTranscribe, a.fileTranscribeWith
+			a.fileToTranscribe, a.fileTranscribeWith = "", ""
+			if id != "" {
+				a.transcribeFile(id, provider)
+			}
+		},
+		func() {
+			a.fileToTranscribe, a.fileTranscribeWith = "", ""
+		},
+	)
+}
+
+func (a *App) fileCard(b ui.Element, icon, name string, size int64) {
+	b.Style(style.Padding(10, 14), style.Gap(12)).Children(func() {
+		ui.Row().Style(
+			style.Width(36), style.Height(36),
+			style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(8), style.Background(theme.C.Ground),
+		).Children(func() {
+			ui.Icon(theme.Icon(icon)).Style(style.FontSize(17), style.TextColor(theme.C.Icon))
 		})
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, name).FontWeight(600).FontSize(14).TextColor(pal.Text).SingleLine()
+		ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
+			ui.Text(name).Style(style.FontWeight(600), style.FontSize(14), style.TextColor(theme.C.Text), style.SingleLine(true))
 			detail := locales.CardNotOnDevice()
 			if size >= 0 {
 				detail = webpage.FileDetail(name, size)
 			}
-			ui.Text(c, detail).FontSize(12).TextColor(pal.TextMuted)
+			ui.Text(detail).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted))
 		})
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -264,8 +265,8 @@ func BenchmarkTypeOnLongPage(b *testing.B) {
 				nodes = append(nodes, newText("paragraph", doc.Delta{{Text: fmt.Sprintf("%d ", i) + strings.Repeat("words of a line ", 12)}}))
 			}
 			e.Content.Children = nodes
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Padding(20).Children(func() { e.View(c) })
+			tt := newTester(b, func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { e.View() })
 			}, 600, 400)
 			tt.Frame()
 			e.PlaceCaret(nodes[n/2].ID, 3)
@@ -328,7 +329,7 @@ func TestLineKeysTakeTheLineShown(t *testing.T) {
 	tt.Type("alpha beta gamma delta epsilon")
 	tt.Frame()
 	n := e.Content.Children[0]
-	lines := e.layoutOf(n).layout.Lines()
+	lines := e.layoutOf(n).layout.Lines
 	if len(lines) != 3 || lines[1].Start != 11 || lines[1].End != 23 {
 		t.Fatalf("lines %+v", lines)
 	}
@@ -339,8 +340,8 @@ func TestLineKeysTakeTheLineShown(t *testing.T) {
 		}
 		cr, _ := e.caretRect(e.focus)
 		box, _ := e.box(n.ID)
-		if y := cr.Y - box.Y - e.layoutOf(n).y; y != lines[line].Rect.Y {
-			t.Errorf("caret at %d shows on the line at %v, want %v", want, y, lines[line].Rect.Y)
+		if y := cr.Y - box.Y - e.layoutOf(n).y; y != lines[line].Y {
+			t.Errorf("caret at %d shows on the line at %v, want %v", want, y, lines[line].Y)
 		}
 	}
 	tt.Key(0, ui.KeyHome)
@@ -475,6 +476,92 @@ func TestBoundsForRangeDuringComposition(t *testing.T) {
 	}
 }
 
+func TestEmojiUTF16CompositionBoundsAndHitTesting(t *testing.T) {
+	e, tt, _ := setup(t)
+	// 3 supplementary-plane emojis = 3 runes, 6 UTF-16 units; " Launch " = 8 runes, 8 UTF-16 units.
+	// Total prefix: 11 runes, 14 UTF-16 units.
+	nodes := page(e, "🚀🧪🎨 Launch ")
+	n := nodes[0]
+	e.PlaceCaret(n.ID, textLen(n))
+	tt.Frame()
+
+	if sel := e.Selection(); sel.Range.Start != 14 || sel.Range.End != 14 {
+		t.Fatalf("caret after emoji prefix: UTF-16 selection = %+v, want {14 14}", sel)
+	}
+	if got, actual := e.TextForRange(ui.TextInputRange{Start: 0, End: 4}); got != "🚀🧪" || actual != (ui.TextInputRange{Start: 0, End: 4}) {
+		t.Fatalf("TextForRange({0,4}) = %q, %+v; want %q, {0,4}", got, actual, "🚀🧪")
+	}
+	// Mid-surrogate query (offset 1 inside 🚀) snaps consistently to start of 🚀 (offset 0).
+	if got, actual := e.TextForRange(ui.TextInputRange{Start: 1, End: 4}); got != "🚀🧪" || actual != (ui.TextInputRange{Start: 0, End: 4}) {
+		t.Fatalf("mid-surrogate TextForRange({1,4}) = %q, %+v; want %q, {0,4}", got, actual, "🚀🧪")
+	}
+
+	bEmojiPrefix, actualEmoji, ok := e.BoundsForRange(ui.TextInputRange{Start: 0, End: 6})
+	if !ok || actualEmoji != (ui.TextInputRange{Start: 0, End: 6}) || bEmojiPrefix.W <= 0 {
+		t.Fatalf("emoji prefix bounds = %+v actual=%+v ok=%v", bEmojiPrefix, actualEmoji, ok)
+	}
+	bBefore, _, ok := e.BoundsForRange(ui.TextInputRange{Start: 14, End: 14})
+	if !ok || bBefore.X <= bEmojiPrefix.X {
+		t.Fatalf("caret bounds after prefix = %+v, emoji prefix = %+v", bBefore, bEmojiPrefix)
+	}
+
+	// Compose preedit containing both BMP ("火", 1 UTF-16 unit) and surrogate-pair ("🔥", 2 UTF-16 units),
+	// with caret first placed between them (selected UTF-16 offset 1 -> document UTF-16 offset 15, rune 12).
+	e.SetMarkedText(nil, "火🔥", ui.TextInputRange{Start: 1, End: 1})
+	mr, marked := e.MarkedRange()
+	if !marked || mr != (ui.TextInputRange{Start: 14, End: 17}) {
+		t.Fatalf("MarkedRange = %+v (marked=%v), want {14 17}", mr, marked)
+	}
+	if e.focus.Off != 12 {
+		t.Fatalf("rune caret during composition = %d, want 12", e.focus.Off)
+	}
+	if sel := e.Selection(); sel.Range != (ui.TextInputRange{Start: 15, End: 15}) {
+		t.Fatalf("Selection between BMP and emoji in preedit = %+v, want {15 15}", sel)
+	}
+	if got, actual := e.TextForRange(mr); got != "火🔥" || actual != mr {
+		t.Fatalf("TextForRange(marked) = %q, %+v", got, actual)
+	}
+
+	bMarked, actualMarked, ok := e.BoundsForRange(mr)
+	if !ok || actualMarked != mr {
+		t.Fatalf("BoundsForRange(marked) = %+v actual=%+v ok=%v", bMarked, actualMarked, ok)
+	}
+	if bMarked.X < bBefore.X-2 || bMarked.Y < bBefore.Y-4 || bMarked.Y > bBefore.Y+4 || bMarked.W <= 0 || bMarked.H <= 0 {
+		t.Errorf("marked bounds after emojis = %+v, before = %+v", bMarked, bBefore)
+	}
+	bMidCaret, _, ok := e.BoundsForRange(ui.TextInputRange{Start: 15, End: 15})
+	if !ok || bMidCaret.X <= bMarked.X || bMidCaret.X >= bMarked.X+bMarked.W {
+		t.Errorf("caret between 火 and 🔥 at X=%v, expected strictly inside [%v, %v]", bMidCaret.X, bMarked.X, bMarked.X+bMarked.W)
+	}
+
+	// Hit-testing returns UTF-16 code-unit offsets across surrogate pairs and marked text.
+	if idx, ok := e.IndexForPoint(ui.Point{X: bEmojiPrefix.X + 1, Y: bEmojiPrefix.Y + bEmojiPrefix.H/2}); !ok || idx != 0 {
+		t.Errorf("IndexForPoint at start of first emoji = %d (ok=%v), want 0", idx, ok)
+	}
+	if idx, ok := e.IndexForPoint(ui.Point{X: bEmojiPrefix.X + bEmojiPrefix.W - 1, Y: bEmojiPrefix.Y + bEmojiPrefix.H/2}); !ok || (idx != 4 && idx != 6) {
+		t.Errorf("IndexForPoint near end of 3-emoji run = %d (ok=%v), want UTF-16 boundary 4 or 6", idx, ok)
+	}
+	if idx, ok := e.IndexForPoint(ui.Point{X: bMidCaret.X, Y: bMarked.Y + bMarked.H/2}); !ok || idx != 15 {
+		t.Errorf("IndexForPoint at mid-preedit caret = %d (ok=%v), want UTF-16 offset 15", idx, ok)
+	}
+
+	// Drive full Tester IME composition and commit with surrogate pairs.
+	tt.Compose("火🔥", 3)
+	caret, active := tt.TextCaret()
+	if !active || caret.X < e.root.X+bBefore.X-2 {
+		t.Errorf("TextCaret after emoji composition = %+v (active=%v), root=%+v before=%+v", caret, active, e.root, bBefore)
+	}
+	e.ReplaceText(nil, "火箭✨")
+	tt.Frame()
+	if got := n.Delta().Plain(); got != "🚀🧪🎨 Launch 火箭✨" {
+		t.Fatalf("after commit plain = %q", got)
+	}
+	// "🚀🧪🎨 Launch " (14) + "火箭" (2) + "✨" (1, U+2728 BMP) = 17 UTF-16 units; append 🚀 (2) -> 19.
+	if sel := e.Selection(); sel.Range != (ui.TextInputRange{Start: 17, End: 17}) {
+		t.Errorf("selection after commit = %+v, want {17 17}", sel)
+	}
+}
+
 func TestBoundsForRangeNewBlockAndWrapBeforeFrame(t *testing.T) {
 	e, tt, _ := setup(t)
 	page(e, "first")
@@ -521,16 +608,15 @@ func TestBoundsForRangeScrolledComposition(t *testing.T) {
 		lines = append(lines, fmt.Sprintf("第%d段：转述不冒充已读原表。", i))
 	}
 	nodes := page(e, lines...)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Scroll(c.Key("page-scroll")).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(40, 200, 160).Children(func() {
-				e.View(c)
+	tt := newTester(t, func() {
+		ui.ScrollView().Key("page-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(40, 200, 160)).Children(func() {
+				e.View()
 			})
 		})
 	}, 1000, 400)
-	if err := tt.Click("Page"); err != nil {
-		t.Fatal(err)
-	}
+	e.Focus()
+	tt.Frame()
 	n := nodes[35]
 	e.PlaceCaret(n.ID, textLen(n))
 	tt.Frame()
@@ -620,7 +706,7 @@ func TestMenuKeysChooseFromTheMenuOpen(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Type(" ")
 	e.InsertText("@")
-	e.HandleInput(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter})
+	e.key(ui.KeyEvent{Key: ui.KeyEnter})
 	if len(host.picked) != 0 {
 		t.Errorf("Enter in the @ menu picked %+v, of the / menu", host.picked)
 	}
@@ -847,7 +933,7 @@ func TestTodoBoxIsACheckBox(t *testing.T) {
 	}
 	n := e.Content.Children[0]
 	r, _ := e.box(n.ID)
-	tt.ClickAt(r.X+11, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 11, Y: r.Y + r.H/2})
 	tt.Frame()
 	if !n.Bool("checked") {
 		t.Error("the click left the to-do unchecked")
@@ -860,7 +946,7 @@ func TestContextMenuCutsCopiesAndPastes(t *testing.T) {
 	e.Select(Pos{nodes[2].ID, 0}, Pos{nodes[2].ID, 6})
 	tt.Frame()
 	r, _ := e.box(nodes[2].ID)
-	tt.RightClickAt(r.X+100, r.Y+r.H/2)
+	tt.RightClickAt(ui.Point{X: r.X + 100, Y: r.Y + r.H/2})
 	if err := chooseDrawn(tt, "Cut"); err != nil {
 		t.Fatalf("%v; shown %v", err, tt.Texts())
 	}
@@ -868,7 +954,7 @@ func TestContextMenuCutsCopiesAndPastes(t *testing.T) {
 		t.Errorf("after Cut %v, clipboard %q", got, tt.Clipboard())
 	}
 	e.PlaceCaret(nodes[2].ID, -1)
-	tt.RightClickAt(r.X+100, r.Y+r.H/2)
+	tt.RightClickAt(ui.Point{X: r.X + 100, Y: r.Y + r.H/2})
 	if err := chooseDrawn(tt, "Paste"); err != nil {
 		t.Fatalf("%v; shown %v", err, tt.Texts())
 	}
@@ -922,8 +1008,8 @@ func TestEditWhileBuildingIsLinear(t *testing.T) {
 		}
 		e := New(doc.FromBlocks(kids), &fakeHost{})
 		e.SetWidth(500)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(20).Children(func() { e.View(c) })
+		tt := newTester(t, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { e.View() })
 		}, 600, 400)
 		if err := tt.Click("a1"); err != nil {
 			t.Fatal(err)

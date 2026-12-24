@@ -3,9 +3,9 @@ package editor
 import (
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	codeeditor "github.com/egoist/mygo/ui/editor"
 
@@ -21,8 +21,8 @@ const (
 	codePad    = 14
 )
 
-func codeSpans(code, language string, font ui.Font, pal *theme.Palette) []ui.Span {
-	plain := []ui.Span{{Text: code, Font: font.Family, Size: font.Size}}
+func codeSpans(code, language string, font textFont, pal *theme.Palette) []ui.Span {
+	plain := []ui.Span{{Text: code, Style: style.Of(style.Font(font.family), style.FontSize(font.size))}}
 	lang := codeeditor.LanguageNamed(language)
 	if lang == nil || lang.Tokenizer == nil || code == "" {
 		return plain
@@ -33,15 +33,20 @@ func codeSpans(code, language string, font ui.Font, pal *theme.Palette) []ui.Spa
 		if text == "" {
 			return
 		}
-		s := ui.Span{Text: text, Font: font.Family, Size: font.Size}
+		attrs := []style.Attr{style.Font(font.family), style.FontSize(font.size)}
 		if colored {
 			st := ct.Tokens[k]
-			s.Color, s.Italic = ct.TokenColor(k), st.Italic
+			if col := ct.TokenColor(k); col.IsSet() {
+				attrs = append(attrs, style.TextColor(col))
+			}
+			if st.Italic {
+				attrs = append(attrs, style.Italic(true))
+			}
 			if st.Bold {
-				s.Weight = 700
+				attrs = append(attrs, style.FontWeight(style.Bold))
 			}
 		}
-		out = append(out, s)
+		out = append(out, ui.Span{Text: text, Style: style.Of(attrs...)})
 	}
 	var state uint64
 	var tokens []codeeditor.Token
@@ -86,44 +91,97 @@ func CodeTheme(pal *theme.Palette) *codeeditor.Theme {
 	return ct
 }
 
-func (e *Editor) codeBarView(c *ui.Context, n *doc.Node, left float32, hovered bool, pal *theme.Palette) {
-	ui.Toolbar(c.Key("code-bar"), func() {
-		name := codeLanguageName(n.Str("language"))
-		if e.ReadOnly {
-			ui.Text(c, name).FontSize(12).TextColor(pal.TextMuted).Padding(0, 6)
-		} else {
-			lang := ui.MenuButton(c.Key("language"), name, func(m *ui.Menu) {
-				for _, l := range doc.CodeLanguages {
-					if m.Item(codeLanguageName(l.ID)).Radio(l.ID == n.Str("language")).Chosen() {
-						e.SetCodeLanguage(n.ID, l.ID)
-					}
-				}
-			}).Label(locales.EditorCodeLanguage(name)).FontSize(12).Padding(4, 6).TextColor(pal.TextMuted)
-			if lang.Hovered() {
-				lang.TextColor(pal.Text)
+func (e *Editor) codeBarView(id string, hovered *ui.Signal[bool]) {
+	left := func() style.Length {
+		e.trackBlock(id)
+		return style.Px(float32(e.viewDepth(id))*indentStep + codePad - 6)
+	}
+	ui.Toolbar(func() {
+		ui.DynamicOn(func() struct {
+			ro   bool
+			lang string
+		} {
+			e.trackBlock(id)
+			n := e.viewNode(id)
+			if n == nil {
+				return struct {
+					ro   bool
+					lang string
+				}{e.ReadOnly, ""}
 			}
+			return struct {
+				ro   bool
+				lang string
+			}{e.ReadOnly, n.Str("language")}
+		}, func(st struct {
+			ro   bool
+			lang string
+		}) {
+			name := codeLanguageName(st.lang)
+			if st.ro {
+				ui.Text(name).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted), style.Padding(0, 6))
+				return
+			}
+			ui.MenuButton(name, func(m *ui.Menu) {
+				cur := ""
+				if n := e.node(id); n != nil {
+					cur = n.Str("language")
+				}
+				for _, l := range doc.CodeLanguages {
+					langID := l.ID
+					m.Item(codeLanguageName(langID)).Radio(langID == cur).OnClick(func() {
+						e.SetCodeLanguage(id, langID)
+					})
+				}
+			}).Key("language").Label(locales.EditorCodeLanguage(name)).Style(
+				style.FontSize(12), style.Padding(4, 6),
+				style.TextColor(style.Palette.TextMuted),
+				style.Hover(style.TextColor(style.Palette.Text)),
+			)
+		})
+		ui.Spacer()
+		copied := func() bool { return e.copiedSig.Get() == id }
+		visible := func() float32 {
+			e.trackBlock(id)
+			isFocus := e.focus.ID == id && e.focusSig.Get()
+			if hovered.Get() || isFocus || copied() {
+				return 1
+			}
+			return 0
 		}
-		ui.Spacer(c)
-		copied := e.copied == n.ID && time.Since(e.copiedAt) < 1500*time.Millisecond
-		icon, label := "copy", locales.EditorCopyCode()
-		if copied {
-			icon, label = "check", locales.CommonCopied()
+		label := func() string {
+			if copied() {
+				return locales.CommonCopied()
+			}
+			return locales.EditorCopyCode()
 		}
-		b := ui.ButtonBase(c.Key("copy")).Size(26, 24).Center().Radius(6).TextColor(pal.TextMuted).Label(label).Tooltip(label).
-			Opacity(map[bool]float32{true: 1, false: 0}[hovered || copied])
-		if b.Hovered() {
-			b.Background(pal.Hover).TextColor(pal.Text)
-		}
-		b.Children(func() { ui.Icon(c, theme.Icon(icon)).FontSize(13) })
-		if copied {
-			wait := 1500*time.Millisecond - time.Since(e.copiedAt)
-			b.Draw(func(p *ui.Painter, _ ui.Rect) { p.After(wait) })
-		}
-		if b.Clicked() {
-			e.services.WriteClipboard(n.Delta().Plain())
-			e.copied, e.copiedAt = n.ID, time.Now()
-		}
-	}).Label(locales.HostSlashCode()).Absolute().Top(codeMargin).Left(left + codePad - 6).Right(codePad - 6).Height(codeBar).Padding(0).Gap(2)
+		b := ui.ButtonBase().Key("copy").Style(
+			style.Width(26), style.Height(24),
+			style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(6),
+			style.TextColor(style.Palette.TextMuted),
+			style.Opacity(visible),
+			style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)),
+		).Label(label).Tooltip(label)
+		b.Children(func() {
+			ui.Show(copied, func() {
+				ui.Icon(theme.Icon("check")).Style(style.FontSize(13))
+			}, func() {
+				ui.Icon(theme.Icon("copy")).Style(style.FontSize(13))
+			})
+		})
+		b.OnClick(func() {
+			if n := e.node(id); n != nil {
+				e.writeClipboard(n.Delta().Plain())
+				e.markCopied(id)
+			}
+		})
+	}).Key("code-bar").
+		Label(locales.HostSlashCode()).Style(
+		style.Position(style.Absolute), style.Top(codeMargin),
+		style.Left(left), style.Right(codePad-6),
+		style.Height(codeBar), style.Padding(0), style.Gap(2),
+	)
 }
 
 func (e *Editor) inCodeBar(n *doc.Node, wy float32) bool {

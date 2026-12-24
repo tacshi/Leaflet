@@ -18,7 +18,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -50,6 +50,7 @@ type App struct {
 	st       *store.Store
 	win      *mygo.Window
 	post     func(func())
+	uiPost   func(func())
 	backend  *remote.Client
 	sync     *syncsvc.Service
 	hub      *agents.Hub
@@ -59,6 +60,11 @@ type App struct {
 	winMu    sync.Mutex
 	starting bool
 	early    []func()
+
+	revSig      *ui.Signal[uint64]
+	toastSig    *ui.Signal[uint64]
+	sidebarWSig *ui.Signal[float32]
+	panelWSig   *ui.Signal[float32]
 
 	settings      store.Settings
 	endpointKeyMu sync.Mutex
@@ -73,8 +79,7 @@ type App struct {
 	todos                []store.PageTodo
 	todosStale           bool
 	dayCache             todoDayCache
-	todoState            ui.ListState
-	todoRow              int
+	todoSel              *ui.Signal[string]
 	todoIn               treeInput
 	folders              []store.Folder
 	files                []store.File
@@ -108,12 +113,13 @@ type App struct {
 	page     *pageState
 
 	sidebarW        float32
-	treeState       ui.OutlineState[string]
-	treeRow         int
+	treeExpanded    *ui.Set[string]
+	treeSel         *ui.Signal[string]
+	treeIndentPx    float32
 	treeIn          treeInput
-	treeRows        []treeRow
-	tagTree         ui.OutlineState[string]
-	tagRow          int
+	treeRows        map[string]ui.Element
+	tagOpen         *ui.Set[string]
+	tagSel          *ui.Signal[string]
 	tagIn           treeInput
 	panelOpen       bool
 	panelW          float32
@@ -173,7 +179,7 @@ type App struct {
 	systemAudio              systemAudio
 	systemWatch, systemHeard bool
 	line                     lineKey
-	lineRow                  ui.Handle
+	lineRow                  ui.Element
 	lineMoved                bool
 	rolls                    map[string]*roll
 	fileToTranscribe         string
@@ -214,6 +220,76 @@ type App struct {
 	}
 }
 
+func (a *App) ensureUI() {
+	if a.revSig == nil {
+		a.revSig = ui.NewSignal(uint64(0))
+	}
+	if a.toastSig == nil {
+		a.toastSig = ui.NewSignal(uint64(0))
+	}
+	if a.sidebarWSig == nil {
+		sw := a.sidebarW
+		if sw <= 0 {
+			sw = 240
+		}
+		a.sidebarWSig = ui.NewSignal(sw)
+	}
+	if a.panelWSig == nil {
+		pw := a.panelW
+		if pw <= 0 {
+			pw = 340
+		}
+		a.panelWSig = ui.NewSignal(pw)
+	}
+	if a.treeExpanded == nil {
+		a.treeExpanded = ui.NewSet(a.settings.TreeOpen...)
+	}
+	if a.treeSel == nil {
+		a.treeSel = ui.NewSignal("")
+	}
+	if a.tagOpen == nil {
+		a.tagOpen = ui.NewSet[string]()
+	}
+	if a.tagSel == nil {
+		a.tagSel = ui.NewSignal("")
+	}
+	if a.todoSel == nil {
+		a.todoSel = ui.NewSignal("")
+	}
+}
+
+func (a *App) mountUI() {
+	a.ensureUI()
+	c := ui.Current()
+	if c != nil {
+		post := c.Post
+		a.winMu.Lock()
+		a.uiPost = post
+		a.winMu.Unlock()
+	}
+	if currentApp() == a {
+		return
+	}
+	registerApp(c, a)
+	ui.OnCleanup(func() { unregisterApp(c, a) })
+}
+
+func (a *App) track() {
+	a.ensureUI()
+	a.revSig.Get()
+}
+
+func (a *App) touch() {
+	a.ensureUI()
+	if a.sidebarW > 0 && a.sidebarWSig.Peek() != a.sidebarW {
+		a.sidebarWSig.Set(a.sidebarW)
+	}
+	if a.panelW > 0 && a.panelWSig.Peek() != a.panelW {
+		a.panelWSig.Set(a.panelW)
+	}
+	a.revSig.Set(a.revSig.Peek() + 1)
+}
+
 func (a *App) setPub(p *pubLink) {
 	a.pub = p
 	a.pubPage.Lock()
@@ -222,6 +298,9 @@ func (a *App) setPub(p *pubLink) {
 		a.pubPage.id, a.pubPage.served = p.page, p.serving()
 	}
 	a.pubPage.Unlock()
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) publiclyLinked(pageID string) bool {
@@ -242,10 +321,11 @@ type toast struct {
 }
 
 type pageState struct {
+	app                      *App
 	id                       string
 	editor                   *editor.Editor
 	title                    string
-	titleIn                  ui.Handle
+	titleIn                  ui.Element
 	savedTitle               string
 	focusTitle               int
 	selectTitle              bool
@@ -260,8 +340,9 @@ type pageState struct {
 	tinted                   map[string]bool
 	lit                      map[string]time.Time
 	caretSet                 bool
-	scroll                   ui.ScrollState
-	view                     ui.Handle
+	scroll                   *ui.ScrollState
+	view                     ui.Element
+	content                  ui.Element
 	scrollTo                 string
 	scrollWait               int
 	held                     string
@@ -269,10 +350,27 @@ type pageState struct {
 	heldAt                   float32
 	fullDiagram              string
 	fullMap                  string
-	outline                  ui.OutlineState[string]
-	outlineRow               int
+	outlineOpen              *ui.Set[string]
+	outlineSel               *ui.Signal[string]
 	outlineSeen              map[string]bool
 	outlineKeys              bool
+}
+
+func (ps *pageState) scrollState() *ui.ScrollState {
+	if ps.scroll == nil {
+		ps.scroll = ui.NewScrollState()
+	}
+	return ps.scroll
+}
+
+func (ps *pageState) ensureOutline() (*ui.Set[string], *ui.Signal[string]) {
+	if ps.outlineOpen == nil {
+		ps.outlineOpen = ui.NewSet[string]()
+	}
+	if ps.outlineSel == nil {
+		ps.outlineSel = ui.NewSignal("")
+	}
+	return ps.outlineOpen, ps.outlineSel
 }
 
 func Run() {
@@ -304,7 +402,7 @@ func (a *App) launch() {
 	mygo.BindAs("Embeds", &embedScroll{a: a})
 	mygo.BindAs("Maps", &mapService{a: a})
 	mapsvc.SetVersion(mygo.App.Version())
-	mygo.Use(native.New(updater.Options{DisableAutomaticChecks: true}))
+	mygo.Use(updater.New(updater.Options{DisableAutomaticChecks: true}))
 	mygo.App.OnNotificationClick(a.notificationClicked)
 	a.keepDevState()
 	mygo.App.WhenReady(func() {
@@ -363,17 +461,18 @@ func (a *App) start() error {
 	a.st, a.backend, a.sync, a.hub, a.rec = st, c.Remote, c.Sync, c.Hub, c.Rec
 	a.keepCore(c)
 	a.settings = st.Settings()
-	for _, key := range a.settings.TreeOpen {
-		a.treeState.Open.Add(key)
-	}
 	a.sidebarW = a.settings.SidebarWidth
 	a.panelW = a.settings.PanelWidth
 	a.panelOpen = false
+	a.ensureUI()
+	for _, key := range a.settings.TreeOpen {
+		a.treeExpanded.Add(key)
+	}
 	a.applyTheme()
 	a.session = st.Session()
 	a.images = newImageCache(st.Dir)
 	a.loadSpeechKeys()
-	a.md.OnLink = func(url string) {
+	a.md.OnLink = func(url string) bool {
 		if id, ok := doc.PageLinkID(url); ok {
 			at, moment := doc.LinkMoment(url)
 			if !moment {
@@ -385,10 +484,14 @@ func (a *App) start() error {
 				}
 				a.openLink(id, doc.LinkBlock(url), at)
 			})
-		} else if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "mailto:") {
+			return true
+		}
+		if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "mailto:") {
 			u := url
 			go func() { _ = mygo.Shell.OpenExternal(u) }()
+			return true
 		}
+		return false
 	}
 	for _, o := range []*markdown.Options{&a.inlineMD, &a.commentMD, &a.cellMD, &a.pageMD} {
 		o.OnLink = a.md.OnLink
@@ -399,9 +502,9 @@ func (a *App) start() error {
 	linesTables(&a.md, &a.cellMD)
 	linesTables(&a.inlineMD, &a.cellMD)
 	linesTables(&a.commentMD, &a.cellMD)
-	a.md.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"card": a.chatCard(a.panelWidth, true), "map": a.chatMap}
-	a.inlineMD.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"card": a.chatCard(a.inlineWidth, true), "map": a.chatMap}
-	a.commentMD.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"card": a.chatCard(nil, false), "map": a.chatMap}
+	a.md.Code = map[string]func(*markdown.CodeBlockView){"card": a.chatCard(a.panelWidth, true), "map": a.chatMap}
+	a.inlineMD.Code = map[string]func(*markdown.CodeBlockView){"card": a.chatCard(a.inlineWidth, true), "map": a.chatMap}
+	a.commentMD.Code = map[string]func(*markdown.CodeBlockView){"card": a.chatCard(nil, false), "map": a.chatMap}
 	a.hub.PublicLink = a.publiclyLinked
 	go func() {
 		defer guard.Recover()
@@ -428,7 +531,8 @@ func (a *App) start() error {
 		a.openPage(a.pages[0].ID)
 	}
 	a.router = ui.NewRouter(a.route.path())
-	a.router.Transition = ui.TransitionNone
+	a.router.Transition = ui.PageNone
+	a.router.MaxKeepAlive = -1
 	a.routerAt = a.router.Path()
 	a.setMenu()
 	mygo.App.OnLocaleChanged(func(string) {
@@ -655,23 +759,34 @@ func (a *App) later(d time.Duration, fn func()) *time.Timer {
 }
 
 func (a *App) update(fn func()) {
+	run := func() {
+		fn()
+		if a.revSig != nil {
+			a.touch()
+		}
+	}
 	a.winMu.Lock()
 	w := a.win
+	uiPost := a.uiPost
 	if w == nil && a.starting {
-		a.early = append(a.early, fn)
+		a.early = append(a.early, run)
 		a.winMu.Unlock()
 		return
 	}
 	a.winMu.Unlock()
 	if w == nil {
 		if a.post != nil {
-			a.post(fn)
+			a.post(run)
 			return
 		}
-		fn()
+		if uiPost != nil {
+			uiPost(run)
+			return
+		}
+		run()
 		return
 	}
-	w.Update(fn)
+	w.Update(run)
 }
 
 func (a *App) applyTheme() {
@@ -700,6 +815,9 @@ func (ps *pageState) setThreads(ts []store.Thread, _ error) {
 		if !t.Root.Resolved {
 			ps.open[t.Root.BlockID]++
 		}
+	}
+	if ps.app != nil && ps.app.revSig != nil {
+		ps.app.touch()
 	}
 }
 
@@ -796,8 +914,11 @@ func (a *App) reload(ch store.Change) {
 		a.pageEditable()
 	}
 	a.pubChanged(ch)
-	if a.win != nil {
-		a.win.Invalidate()
+	if a.page != nil && (all || ch.Table == "comments" || ch.Table == "pages") {
+		a.page.editor.Refresh()
+	}
+	if a.revSig != nil {
+		a.touch()
 	}
 }
 
@@ -917,6 +1038,9 @@ func (a *App) openSettings(section string) {
 		section = "account"
 	}
 	a.settingsSection, a.settingsOpen = section, true
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) toggleSettings() {
@@ -937,6 +1061,9 @@ func (a *App) closeSettings() {
 	a.account.cancelRenewal()
 	a.form.end()
 	a.form = providerForm{}
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) navigate(r Route) {
@@ -946,6 +1073,9 @@ func (a *App) navigate(r Route) {
 	}
 	if a.show(r) {
 		a.follow()
+	}
+	if a.revSig != nil {
+		a.touch()
 	}
 }
 
@@ -959,6 +1089,9 @@ func (a *App) show(r Route) bool {
 		a.loadPage(r.ID)
 	case "bin":
 		a.loadBin()
+	}
+	if a.revSig != nil {
+		a.touch()
 	}
 	return true
 }
@@ -1075,10 +1208,13 @@ func (a *App) openPage(id string) {
 	for _, p := range a.ancestors(id) {
 		a.treeOpen("page", p.ID)
 	}
-	if a.win == nil {
+	if a.win == nil && a.router == nil {
 		if a.closePage() {
 			a.route = Route{Kind: "page", ID: id}
 			a.loadPage(id)
+			if a.revSig != nil {
+				a.touch()
+			}
 		}
 		return
 	}
@@ -1112,9 +1248,9 @@ func (a *App) loadPage(id string) {
 		Post:    a.update,
 		CanEdit: func() bool { return a.canEdit(id) && !a.leaving },
 		Notify:  a.toast,
-		Saved:   func() { a.sync.KickPush() },
+		Saved:   func() { a.sync.KickPush(); a.update(func() {}) },
 	})
-	ps := &pageState{id: id, title: p.Title, savedTitle: p.Title, live: lp, tinted: map[string]bool{}}
+	ps := &pageState{app: a, id: id, title: p.Title, savedTitle: p.Title, live: lp, tinted: map[string]bool{}, scroll: ui.NewScrollState()}
 	ed := editor.New(content, &host{a: a})
 	ed.Size = float32(a.settings.TextSize)
 	ed.ModClickLinks = a.settings.ModClickLinks
@@ -1122,6 +1258,9 @@ func (a *App) loadPage(id string) {
 	ed.OnChange = func() {
 		a.scheduleSave()
 		a.viewChanged()
+		if a.revSig != nil {
+			a.touch()
+		}
 	}
 	ed.OnSelect = a.viewChanged
 	ps.editor = ed
@@ -1138,6 +1277,9 @@ func (a *App) loadPage(id string) {
 	a.viewChanged()
 	if a.backend.SignedIn() {
 		go a.loadMembers(id)
+	}
+	if a.revSig != nil {
+		a.touch()
 	}
 }
 
@@ -1173,6 +1315,9 @@ func (a *App) discardPage() {
 	a.dropEmbeds()
 	a.dropVideos()
 	a.dropPlayers()
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) pageEditable() {
@@ -1261,7 +1406,12 @@ func (a *App) externalContent(pageID string) {
 
 type pageEditor struct{ *editor.Editor }
 
-func (e pageEditor) SetReadOnly(readOnly bool) { e.ReadOnly = readOnly }
+func (e pageEditor) SetReadOnly(readOnly bool) {
+	if e.ReadOnly != readOnly {
+		e.ReadOnly = readOnly
+		e.Refresh()
+	}
+}
 
 func (a *App) outsideChange() {
 	a.reload(store.Change{Table: "*"})
@@ -1272,12 +1422,19 @@ func (a *App) outsideChange() {
 	a.sync.Kick()
 }
 
+func (a *App) notifyToasts() {
+	if a.toastSig != nil {
+		a.toastSig.Set(a.toastSig.Peek() + 1)
+	}
+	if a.revSig != nil {
+		a.touch()
+	}
+}
+
 func (a *App) toast(text string) {
 	a.toasts = append(a.toasts, toast{text: text})
 	a.holdRunBar(4 * time.Second)
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.notifyToasts()
 }
 
 const actionToastTime = 8 * time.Second
@@ -1285,9 +1442,7 @@ const actionToastTime = 8 * time.Second
 func (a *App) toastAction(text, action string, fn func()) {
 	a.toasts = append(a.toasts, toast{text: text, action: action, fn: fn})
 	a.holdRunBar(actionToastTime)
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.notifyToasts()
 }
 
 func (a *App) holdRunBar(d time.Duration) {
@@ -1351,6 +1506,9 @@ func (a *App) openLive(id string) *live.Page {
 func (a *App) focusTitle(selectAll bool) {
 	if a.page != nil {
 		a.page.focusTitle, a.page.selectTitle = 3, selectAll
+		if a.revSig != nil {
+			a.touch()
+		}
 	}
 }
 
@@ -1495,6 +1653,9 @@ func (a *App) editMenu() []*mygo.MenuItem {
 func (a *App) toggleSidebar() {
 	a.settings.SidebarOpen = !a.settings.SidebarOpen
 	a.saveSettings()
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) togglePanel(tab int) {
@@ -1502,13 +1663,22 @@ func (a *App) togglePanel(tab int) {
 		if tab == 0 {
 			a.panelOpen = !a.panelOpen
 		}
+		if a.revSig != nil {
+			a.touch()
+		}
 		return
 	}
 	if a.panelOpen && a.panelTab == tab {
 		a.panelOpen = false
+		if a.revSig != nil {
+			a.touch()
+		}
 		return
 	}
 	a.panelOpen, a.panelTab = true, tab
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) pageTitleOf(id string) string {

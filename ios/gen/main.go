@@ -16,7 +16,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/i18n"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"leaflet/internal/theme"
 	"leaflet/locales"
@@ -153,7 +153,7 @@ func swiftType(a i18n.Arg, placeholder string) string {
 func paletteSwift() []byte {
 	var fields []string
 	pt := reflect.TypeFor[theme.Palette]()
-	colorType := reflect.TypeFor[ui.Color]()
+	colorType := reflect.TypeFor[style.Color]()
 	for i := range pt.NumField() {
 		if f := pt.Field(i); f.Type == colorType {
 			fields = append(fields, f.Name)
@@ -186,7 +186,7 @@ func paletteSwift() []byte {
 			fmt.Fprintf(&b, "            %q: Palette(\n", mode)
 			v := reflect.ValueOf(*p)
 			for _, f := range fields {
-				c := v.FieldByName(f).Interface().(ui.Color)
+				c := v.FieldByName(f).Interface().(style.Color)
 				fmt.Fprintf(&b, "                %s: rgb(%d, %d, %d, %s),\n", lowerFirst(f), c.R, c.G, c.B, alpha(c.A))
 			}
 			fmt.Fprintf(&b, "                isDark: %t),\n", p.Dark)

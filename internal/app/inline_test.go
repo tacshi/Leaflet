@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/internal/agents"
 	"leaflet/internal/doc"
 	"leaflet/internal/editor"
@@ -31,7 +29,7 @@ func TestInlineRunLeavesTheScrollToTheUser(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	a.page.editor.PlaceCaret("b0", 0)
 	a.page.editor.Focus()
 	tt.Frame()
@@ -51,14 +49,14 @@ func TestInlineRunLeavesTheScrollToTheUser(t *testing.T) {
 		tt.Frame()
 	}
 	tt.Frame()
-	if a.page.scroll.Y != 0 {
-		t.Errorf("the page scrolled to %v as the agent wrote", a.page.scroll.Y)
+	if y := a.page.scrollState().Y(); y != 0 {
+		t.Errorf("the page scrolled to %v as the agent wrote", y)
 	}
-	a.page.scroll.Y = 400
+	a.page.scrollState().ScrollTo(0, 400)
 	tt.Frame()
 	tt.Frame()
-	if a.page.scroll.Y != 400 {
-		t.Errorf("the page went to %v from where the user scrolled it", a.page.scroll.Y)
+	if y := a.page.scrollState().Y(); y != 400 {
+		t.Errorf("the page went to %v from where the user scrolled it", y)
 	}
 }
 

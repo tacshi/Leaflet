@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 
 	"leaflet/internal/doc"
 	"leaflet/internal/recording"
@@ -326,7 +327,7 @@ func (r *Recorder) remove(session string) {
 
 func registerCapture() {
 	mygo.Bind(recorder)
-	_ = mygo.Protocol.HandleFunc(recScheme, func(w http.ResponseWriter, r *http.Request) {
+	_ = protocol.HandleFunc(recScheme, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(capturePage))
 	})

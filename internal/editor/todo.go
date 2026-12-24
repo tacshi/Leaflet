@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -35,91 +36,163 @@ var clock = time.Now
 const dueHour = 9
 
 type dueDraft struct {
-	at            time.Time
-	timed, edited bool
+	at     *ui.Signal[time.Time]
+	timed  *ui.Signal[bool]
+	edited bool
 }
 
-func (e *Editor) dueChip(c *ui.Context, n *doc.Node, left, top float32, active bool, pal *theme.Palette) {
-	due, timed, has := n.Due()
-	d := e.dues[n.ID]
-	open := d != nil && e.dueOpen == n.ID
-	if !has && (e.ReadOnly || !active && !open) {
-		return
-	}
-	now := clock()
-	label, fg, bg := locales.EditorAddDate(), pal.TextMuted, pal.Ground
-	if has {
-		label = DueLabel(due, timed, now)
-		switch {
-		case Overdue(due, timed, now):
-			fg, bg = pal.DangerText, pal.DangerBg
-		case DueToday(due, now):
-			fg, bg = pal.AccentText, pal.AccentSoft
+func (e *Editor) dueChip(id string, pos func() (left, top float32), active func() bool) {
+	els := e.els[id]
+	track := func() {
+		e.revSig.Get()
+		if els != nil {
+			els.rev.Get()
 		}
 	}
-	chip := ui.ButtonBase(c.Key("due:"+n.ID)).Absolute().Left(left).Top(top).Height(20).Padding(0, 7).Gap(4).Radius(6).
-		Background(bg).TextColor(fg).AlignItems(ui.Center).Label(locales.EditorDueDateLabel(label)).Cursor(ui.CursorPointer)
-	chip.Draw(func(_ *ui.Painter, r ui.Rect) { e.chips[n.ID] = r })
-	chip.Children(func() {
-		ui.Icon(c, theme.Icon("calendar")).FontSize(11)
-		ui.Text(c, label).FontSize(12).FontWeight(550)
+	open := ui.NewSignal(false)
+	d := &dueDraft{
+		at:    ui.NewSignal(time.Time{}),
+		timed: ui.NewSignal(false),
+	}
+	wasOpen := false
+	ui.Watch(func() bool { return open.Get() }, func(isOpen, _ bool) {
+		if wasOpen && !isOpen {
+			if e.dueOpenSig.Peek() == id {
+				e.dueOpenSig.Set("")
+				e.dueOpen = ""
+			}
+			if d.edited {
+				d.edited = false
+				e.SetDue(id, d.at.Peek(), d.timed.Peek())
+			}
+		}
+		wasOpen = isOpen
 	})
-	if chip.Clicked() && !e.ReadOnly {
-		if open = !open; open {
-			if d != nil && d.edited {
-				e.SetDue(n.ID, d.at, d.timed)
-			}
-			d = &dueDraft{at: due, timed: timed}
-			if !has {
-				d.at = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-			}
-			if e.dues == nil {
-				e.dues = map[string]*dueDraft{}
-			}
-			e.dues[n.ID] = d
+	ui.OnCleanup(func() {
+		delete(e.chips, id)
+		if e.dues[id] == d {
+			delete(e.dues, id)
 		}
+	})
+	if e.dues == nil {
+		e.dues = map[string]*dueDraft{}
 	}
-	ui.Popover(c, chip, &open, func() {
-		cal := ui.Calendar(c.Key("due-calendar"), &d.at).Browse()
-		if cal.Changed() || cal.FocusWithin() {
-			d.edited = true
+	e.dues[id] = d
+
+	shown := func() bool {
+		track()
+		n := e.viewNode(id)
+		if n == nil {
+			return false
 		}
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			if !d.timed {
-				if ui.Button(c.Key("add-time"), locales.EditorAddTime()).Grow(1).Clicked() {
-					y, m, day := d.at.Date()
-					d.at = time.Date(y, m, day, dueHour, 0, 0, 0, time.Local)
-					d.timed, d.edited = true, true
-				}
+		_, _, has := n.Due()
+		return has || (!e.ReadOnly && (active() || open.Get()))
+	}
+
+	ui.Show(shown, func() {
+		dueInfo := func() (label string, fg, bg s.Color, has bool) {
+			track()
+			pal := theme.Of()
+			n := e.viewNode(id)
+			if n == nil {
+				return locales.EditorAddDate(), pal.TextMuted, pal.Ground, false
+			}
+			due, timed, ok := n.Due()
+			if !ok {
+				return locales.EditorAddDate(), pal.TextMuted, pal.Ground, false
+			}
+			now := clock()
+			label, fg, bg = DueLabel(due, timed, now), pal.TextMuted, pal.Ground
+			switch {
+			case Overdue(due, timed, now):
+				fg, bg = pal.DangerText, pal.DangerBg
+			case DueToday(due, now):
+				fg, bg = pal.AccentText, pal.AccentSoft
+			}
+			return label, fg, bg, true
+		}
+		chip := ui.ButtonBase().Key("due:"+id).Style(
+			s.Position(s.Absolute),
+			s.Left(func() s.Length { l, _ := pos(); return s.Px(l) }),
+			s.Top(func() s.Length { _, t := pos(); return s.Px(t) }),
+			s.Height(20), s.Padding(0, 7), s.Gap(4), s.Radius(6),
+			s.Background(func() s.Color { _, _, bg, _ := dueInfo(); return bg }),
+			s.TextColor(func() s.Color { _, fg, _, _ := dueInfo(); return fg }),
+			s.Align(s.Center), s.Cursor(s.CursorPointer),
+		).Label(func() string {
+			label, _, _, _ := dueInfo()
+			return locales.EditorDueDateLabel(label)
+		})
+		chip.Draw(func(_ *ui.Painter, r ui.Rect) { e.chips[id] = r })
+		chip.Children(func() {
+			ui.Icon(theme.Icon("calendar")).Style(s.FontSize(11))
+			ui.Text(func() string {
+				label, _, _, _ := dueInfo()
+				return label
+			}).Style(s.FontSize(12), s.FontWeight(550))
+		})
+		chip.OnClick(func() {
+			if e.ReadOnly {
 				return
 			}
-			if ui.TimeInput(c.Key("due-time"), &d.at).Label(locales.EditorDueTime()).Grow(1).Changed() {
-				d.edited = true
+			if open.Peek() {
+				open.Set(false)
+				return
 			}
-			x := ui.Button(c.Key("remove-time"), "").Label(locales.EditorRemoveTime()).Tooltip(locales.EditorRemoveTime())
-			x.Children(func() { ui.Icon(c, theme.Icon("x")).FontSize(13) })
-			if x.Clicked() {
-				d.timed, d.edited = false, true
+			n := e.node(id)
+			if n == nil {
+				return
 			}
+			due, timed, has := n.Due()
+			at := due
+			if !has {
+				now := clock()
+				at = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+			}
+			d.at.Set(at)
+			d.timed.Set(timed)
+			d.edited = false
+			e.dueOpen = id
+			e.dueOpenSig.Set(id)
+			open.Set(true)
 		})
-		if has && ui.Button(c.Key("remove-date"), locales.EditorRemoveDate()).FillWidth().Clicked() {
-			e.SetDue(n.ID, time.Time{}, false)
-			open, d.edited = false, false
-			e.Focus()
-		}
+		ui.Popover(chip, open, func(_ ui.Element) {
+			ui.Calendar(d.at).Browse().OnChoose(func(time.Time) {
+				d.edited = true
+			}).Key("due-calendar")
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Show(func() bool { return !d.timed.Get() }, func() {
+					ui.Button(locales.EditorAddTime()).Key("add-time").Style(s.Grow(1)).OnClick(func() {
+						y, m, day := d.at.Peek().Date()
+						d.at.Set(time.Date(y, m, day, dueHour, 0, 0, 0, time.Local))
+						d.timed.Set(true)
+						d.edited = true
+					})
+				}, func() {
+					ui.TimeInput(d.at).Key("due-time").Label(locales.EditorDueTime()).Style(s.Grow(1)).OnChange(func() {
+						d.edited = true
+					})
+					x := ui.Button("").Key("remove-time").Label(locales.EditorRemoveTime()).Tooltip(locales.EditorRemoveTime())
+					x.Children(func() { ui.Icon(theme.Icon("x")).Style(s.FontSize(13)) })
+					x.OnClick(func() {
+						d.timed.Set(false)
+						d.edited = true
+					})
+				})
+			})
+			ui.Show(func() bool {
+				_, _, _, has := dueInfo()
+				return has
+			}, func() {
+				ui.Button(locales.EditorRemoveDate()).Key("remove-date").Style(s.Width(s.Fill)).OnClick(func() {
+					d.edited = false
+					e.SetDue(id, time.Time{}, false)
+					open.Set(false)
+					e.Focus()
+				})
+			})
+		})
 	})
-	switch {
-	case open:
-		e.dueOpen = n.ID
-	case d != nil:
-		delete(e.dues, n.ID)
-		if e.dueOpen == n.ID {
-			e.dueOpen = ""
-		}
-		if d.edited {
-			e.SetDue(n.ID, d.at, d.timed)
-		}
-	}
 }
 
 func (e *Editor) onChip(wx, wy float32) bool {

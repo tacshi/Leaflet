@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -37,7 +38,7 @@ func TestEarlierConversationsInThePanel(t *testing.T) {
 	sess := a.hub.Session(p.ID)
 	sess.Messages = []*agents.Message{{Mine: true, Text: "Summarize this page"}, {Text: "It is a plan for the launch."}}
 
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	if _, ok := tt.Find(locales.PanelPastConversations()); ok {
 		t.Fatal("the menu of earlier conversations shows with none")
@@ -94,8 +95,8 @@ func TestCommentTimeKeepsItsLine(t *testing.T) {
 	a := templatesApp(t)
 	cm := store.Comment{ID: "c", AuthorKind: "guest", AuthorName: "Alexandra Montgomery", DeletedAt: time.Now(), CreatedAt: time.Now().Add(-45 * time.Minute)}
 	when := humanTime(cm.CreatedAt)
-	alone := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() { ui.Text(c, when).FontSize(11.5) })
+	alone := newTester(t, func() {
+		ui.Row().Children(func() { ui.Text(when).Style(s.FontSize(11.5)) })
 	}, 400, 100)
 	alone.Frame()
 	want, ok := alone.Find(when)
@@ -103,8 +104,8 @@ func TestCommentTimeKeepsItsLine(t *testing.T) {
 		t.Fatalf("no %q in %v", when, alone.Texts())
 	}
 	narrowest := panelMin - 2*(12+12)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(float32(narrowest)).Children(func() { a.commentRow(c, cm) })
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(float32(narrowest))).Children(func() { a.commentRow(cm) })
 	}, 400, 300)
 	tt.Frame()
 	got, ok := tt.Find(when)
@@ -168,9 +169,10 @@ func TestStopAnAgentRun(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the model was never asked")
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(t, func() {
 		frame()
-		a.view(c)
+		ui.AfterFrame(frame)
+		a.view()
 	}, 1300, 800)
 	tt.Frame()
 	if _, ok := tt.Find(locales.PanelSend()); ok {
@@ -215,7 +217,7 @@ func TestCommentAgentMenu(t *testing.T) {
 	nc := &newComment{blockID: "b1", quote: "WAL"}
 	a.dialogs.newComment = nc
 
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	tt.Type("@")
 	tt.Frame()
@@ -341,8 +343,8 @@ func TestUndoRunThatFailsSaysSo(t *testing.T) {
 
 func TestStatusLineShimmers(t *testing.T) {
 	const status = "Reading the page…"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { shimmer(c, status, 13) })
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() { shimmer(status, 13) })
 	}, 300, 60)
 	tt.Frame()
 	r, ok := tt.Find(status)
@@ -370,7 +372,7 @@ func TestStatusLineShimmers(t *testing.T) {
 	if inked == 0 {
 		t.Fatal("the status line's text isn't drawn")
 	}
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Error("the status line asks for no frame to move its band")
 	}
 	tt.Advance(500 * time.Millisecond)
@@ -400,7 +402,7 @@ func TestChatTakesTheCaretsBlock(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	if got := a.focusBlocks(); got != nil {
 		t.Fatalf("before the caret was placed: %v", got)
@@ -446,7 +448,7 @@ func commentsApp(t *testing.T) (*App, store.Page) {
 func TestEnterPostsComments(t *testing.T) {
 	a, p := commentsApp(t)
 	a.dialogs.newComment = &newComment{blockID: "b1"}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	tt.Type("Why May?")
 	tt.Key(ui.Shift, ui.KeyEnter)
@@ -467,7 +469,7 @@ func TestEnterPostsComments(t *testing.T) {
 	if !ok {
 		t.Fatalf("no comment in %q", tt.Texts())
 	}
-	tt.ClickAt(body.X+20, body.Y+body.H+10+17)
+	tt.ClickAt(ui.Point{X: body.X + 20, Y: body.Y + body.H + 10 + 17})
 	tt.Type("The venue")
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
@@ -484,7 +486,7 @@ func TestCommentsAskedForStayLit(t *testing.T) {
 		}
 	}
 	a.page.setThreads(a.st.Threads(p.ID))
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	border := func(body string) [4]uint8 {
 		t.Helper()
@@ -528,7 +530,7 @@ func TestCommentErrorsSaySo(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.dialogs.newComment = &newComment{blockID: "b1", text: "Why May?"}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	if err := tt.Click(locales.CommonComment()); err != nil {
 		t.Fatal(err)
@@ -540,6 +542,7 @@ func TestCommentErrorsSaySo(t *testing.T) {
 	if a.dialogs.newComment == nil {
 		t.Error("the comment not posted was dropped")
 	}
+	tt.Close()
 
 	hs := httptest.NewServer(http.NotFoundHandler())
 	hs.Close()
@@ -626,7 +629,7 @@ func TestCreatedPageEditOpensIt(t *testing.T) {
 		Edits: []agents.Edit{{Summary: summary, PageID: made.ID}}}}
 	sess.Messages = []*agents.Message{{Mine: true, Text: "Save the article"}, {Text: "Saved it.", RunID: "r1"}}
 
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	if err := tt.Click(summary); err != nil {
 		t.Fatal(err)
@@ -683,9 +686,10 @@ func TestAlertsTakeTheColorsOfCallouts(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		var o markdown.Options
 		var pal *theme.Palette
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			pal = theme.Of(c)
-			markdownView(c, "> [!NOTE]\n> a\n\n> [!TIP]\n> b\n\n> [!IMPORTANT]\n> c\n\n> [!WARNING]\n> d\n\n> [!CAUTION]\n> e\n", &o)
+		tt := ui.NewTesterWith(func() {
+			theme.Apply()
+			pal = theme.Peek()
+			markdownView("> [!NOTE]\n> a\n\n> [!TIP]\n> b\n\n> [!IMPORTANT]\n> c\n\n> [!WARNING]\n> d\n\n> [!CAUTION]\n> e\n", &o)
 		}, 600, 600, ui.TesterOptions{Dark: dark})
 		tt.Frame()
 		for _, title := range []string{"Note", "Tip", "Important", "Warning", "Caution"} {
@@ -693,7 +697,7 @@ func TestAlertsTakeTheColorsOfCallouts(t *testing.T) {
 				t.Errorf("dark %v: no %s alert in %q", dark, title, tt.Texts())
 			}
 		}
-		want := [5]ui.Color{pal.AccentText, pal.OkText, pal.AccentText, pal.WarnText, pal.DangerText}
+		want := [5]s.Color{pal.AccentText, pal.OkText, pal.AccentText, pal.WarnText, pal.DangerText}
 		if o.Theme.Alerts != want {
 			t.Errorf("dark %v: alerts %v, want %v", dark, o.Theme.Alerts, want)
 		}
@@ -711,9 +715,9 @@ func TestAlertTonesAreTheCalloutsOfAlerts(t *testing.T) {
 func TestCommentKeepsItsMentionsMark(t *testing.T) {
 	a := workspaceApp(t)
 	var pal *theme.Palette
-	tt := ui.NewTester(func(c *ui.Context) {
-		pal = theme.Of(c)
-		a.commentText(c, "Thanks @agent, see #123")
+	tt := newTester(t, func() {
+		pal = theme.Peek()
+		a.commentText("Thanks @agent, see #123")
 	}, 600, 200)
 	tt.Frame()
 	if a.commentMD.Theme.Mark != pal.AccentSoft || a.commentMD.Theme.Alerts[3] != pal.WarnText {
@@ -751,14 +755,16 @@ func TestCodeNamingAPageOrAnAddressIsALink(t *testing.T) {
 	}
 
 	var opened string
-	o := markdown.Options{OnLink: func(url string) { opened = url }, CodeLink: a.codeLink}
-	tt := ui.NewTester(func(c *ui.Context) {
-		markdownView(c, "See `"+p.ID+"` for it.", &o)
+	o := markdown.Options{OnLink: func(url string) bool { opened = url; return true }, CodeLink: a.codeLink}
+	tt := newTester(t, func() {
+		markdownView("See `"+p.ID+"` for it.", &o)
 	}, 600, 200)
 	tt.Frame()
-	if err := tt.Click(p.ID); err != nil {
-		t.Fatalf("%v in %q", err, tt.Texts())
+	r, ok := tt.Find("See " + p.ID + " for it.")
+	if !ok {
+		t.Fatalf("no line in %q", tt.Texts())
 	}
+	tt.ClickAt(ui.Point{X: r.X + 60, Y: r.Y + r.H/2})
 	tt.Frame()
 	if opened != doc.PageLink(p.ID) {
 		t.Errorf("opened %q", opened)

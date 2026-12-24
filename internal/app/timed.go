@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -12,7 +13,7 @@ import (
 	"leaflet/locales"
 )
 
-func timeColumn(c *ui.Context, times []string, size float32) float32 {
+func timeColumn(times []string, size float32) float32 {
 	widest := ""
 	for _, t := range times {
 		if len(t) > len(widest) {
@@ -25,59 +26,66 @@ func timeColumn(c *ui.Context, times []string, size float32) float32 {
 		}
 		return r
 	}, widest)
-	w, _ := c.MeasureText(0, ui.Span{Text: widest, Size: size, Features: "tnum"})
-	return float32(math.Ceil(float64(w)))
+	lay := ui.ShapeRichText([]ui.Span{{Text: widest, Style: s.Of(s.FontSize(size), s.FontFeatures("tnum"))}}, s.Of(), 0)
+	return float32(math.Ceil(float64(lay.Width)))
 }
 
 const timeGap = 10
 
-func timedRow(c *ui.Context, key any, label string, col, size float32, body func() (took bool), play func()) ui.Element {
-	pal := theme.Of(c)
-	row := ui.Row(c.Key(key)).Gap(timeGap).AlignItems(ui.Baseline)
+func timedRow(key any, label string, col, size float32, body func() (took bool), play func()) ui.Element {
+	row := ui.Row().Key(key).Style(s.Gap(timeGap), s.Align(s.Baseline))
 	row.Children(func() {
-		ts := ui.ButtonBase(c.Key("ts")).Width(col).Justify(ui.Start)
+		ts := ui.ButtonBase().Key("ts").Style(s.Width(col), s.Justify(s.Start))
 		ts.Children(func() {
-			ui.Text(c, label).FontSize(size).TextColor(pal.Accent).FontFeatures("tnum")
+			ui.Text(label).Style(s.FontSize(size), s.TextColor(theme.C.Accent), s.FontFeatures("tnum"))
 		})
-		if ts.Clicked() {
-			play()
-		}
-		line := ui.Column(c.Key("line")).Grow(1).Padding(0, 6).Margin(0, -6).Radius(6)
-		if line.Hovered() {
-			line.Background(pal.Hover)
-		}
-		took := false
-		line.Children(func() { took = body() })
-		if line.Clicked() && !took {
-			play()
+		ts.OnClick(func() {
+			if play != nil {
+				play()
+			}
+		})
+		line := ui.Column().Key("line").Style(
+			s.Grow(1), s.Padding(0, 6), s.Margin(0, -6), s.Radius(6),
+			s.Dynamic(func() s.Attr {
+				return s.Hover(s.Background(theme.Of().Hover))
+			}),
+		)
+		line.Children(func() { _ = body() })
+		if play != nil {
+			line.OnClick(func() {
+				play()
+			})
 		}
 	})
 	return row
 }
 
-func timedText(c *ui.Context, parts []doc.NotePart, size float32, color ui.Color, play func(at int)) (took bool) {
-	pal := theme.Of(c)
+func timedText(parts []doc.NotePart, size float32, color s.Color, play func(at int)) (took bool) {
 	text := ""
 	for _, p := range parts {
 		text += p.Text
 	}
-	ui.RichText(c).FontSize(size).Font(theme.PageFamily(text)).TextColor(color).Children(func() {
+	ui.RichText(func() {
 		for i, p := range parts {
 			if p.At < 0 {
-				ui.Text(c.Key(i), p.Text)
+				ui.Text(p.Text).Key(i)
 				continue
 			}
-			t := ui.Text(c.Key(i), p.Text).TextColor(pal.Accent).FontFeatures("tnum").Cursor(ui.CursorPointer)
-			if t.Hovered() {
-				t.Underline()
-			}
-			if t.Clicked() {
-				took = true
-				play(p.At)
-			}
+			at := p.At
+			t := ui.Text(p.Text).Key(i).Style(
+				s.TextColor(theme.C.Accent),
+				s.FontFeatures("tnum"),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Underline(true)),
+			)
+			t.OnClick(func() {
+				if play != nil {
+					play(at)
+				}
+			})
 		}
-	})
-	return took
+	}).Style(s.FontSize(size), s.Font(func() string { return theme.PageFamily(text) }), s.TextColor(color))
+	return false
 }
 
 const (
@@ -92,16 +100,15 @@ const (
 
 type roll struct {
 	top, next       int
-	fresh, gliding  bool
-	by, steps       float32
-	topRow, nextRow ui.Handle
+	topRow, nextRow ui.Element
 }
 
 func rollTop(current, count int) int {
 	return max(min(current-rollBefore, count-rollAfter), 0)
 }
 
-func (a *App) rollingLines(c *ui.Context, block string, current, count int, line func(i int) ui.Element) {
+func (a *App) rollingLines(block string, current, count int, line func(i int) ui.Element) {
+	c := ui.Current()
 	if a.rolls == nil || len(a.rolls) > 64 {
 		a.rolls = map[string]*roll{}
 	}
@@ -111,71 +118,85 @@ func (a *App) rollingLines(c *ui.Context, block string, current, count int, line
 		a.rolls[block] = r
 	}
 	if want := rollTop(current, count); want != r.next {
-		r.top, r.next, r.gliding = r.next, want, false
-		r.fresh = true
+		r.top, r.next = r.next, want
 		if want < r.top || want-r.top > rollNear {
-			r.top, r.fresh = want, false
+			r.top = want
 		}
 	}
-	black, first := ui.RGB(0, 0, 0), ui.RGB(0, 0, 0)
+	black, first := s.RGB(0, 0, 0), s.RGB(0, 0, 0)
 	if r.top > 0 || r.next > 0 {
-		first = ui.Transparent
+		first = s.Transparent
 	}
-	fade := []ui.GradientStop{{Color: first, At: 0}, {Color: black, At: rollFade}, {Color: black, At: 1 - rollFade}, {Color: ui.Transparent, At: 1}}
-	ui.Column(c.Key("roll")).Height(rollHeight+2*lineLift).Padding(lineLift, lineInset).Margin(-lineLift, -lineInset).Clip().MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: fade}).Children(func() {
-		lines := ui.Column(c.Key("roll-lines")).Gap(8)
-		switch {
-		case r.top == r.next || r.gliding:
-		case r.fresh:
-			r.fresh = false
-			c.After(0)
-		default:
-			from, to := r.topRow.Bounds(c), r.nextRow.Bounds(c)
-			r.by, r.gliding = to.Y-from.Y, to.H > 0 && to.Y > from.Y
-			if r.gliding {
-				r.steps++
+	fade := []ui.GradientStop{{Color: first, At: 0}, {Color: black, At: rollFade}, {Color: black, At: 1 - rollFade}, {Color: s.Transparent, At: 1}}
+	anim := ui.NewAnimated(0, ui.Animation{Duration: rollGlide, Ease: ui.EaseOut})
+	start, end := r.top, min(max(r.top, r.next)+rollRows, count)
+	if r.top != r.next {
+		measured := false
+		var settleCancel func()
+		ui.OnCleanup(func() {
+			if settleCancel != nil {
+				settleCancel()
+			}
+		})
+		ui.AfterFrame(func() {
+			if measured {
+				return
+			}
+			measured = true
+			from, to := r.topRow.Bounds(), r.nextRow.Bounds()
+			if to.H > 0 && to.Y > from.Y {
+				anim.Set(-(to.Y - from.Y))
+				target := r.next
+				settleCancel = c.After(rollGlide, func() {
+					if r.next == target {
+						r.top = target
+					}
+				})
 			} else {
 				r.top = r.next
 			}
-		}
-		at := lines.Animate("roll", r.steps, rollGlide)
-		if r.gliding {
-			done := min(max(at-(r.steps-1), 0), 1)
-			if done >= 1 {
-				r.top, r.gliding = r.next, false
-			} else {
-				lines.Translate(0, -r.by*done)
-			}
-		}
+		})
+	}
+	ui.Column().Key("roll").Style(
+		s.Height(rollHeight+2*lineLift),
+		s.Padding(lineLift, lineInset),
+		s.Margin(-lineLift, -lineInset),
+		s.Overflow(s.Clip),
+	).Mask(ui.Mask{Image: ui.LinearGradient{Angle: 180, Stops: fade}}).Children(func() {
+		lines := ui.Column().Key("roll-lines").Style(s.Gap(8), ui.LivePose(ui.AnimatedPose{Y: anim}))
 		lines.Children(func() {
-			for i := r.top; i < min(r.top+rollRows, count); i++ {
+			for i := start; i < end; i++ {
 				row := line(i)
 				if i == r.top {
-					row.Bind(&r.topRow)
+					row.Ref(&r.topRow)
 				}
 				if i == r.next {
-					row.Bind(&r.nextRow)
+					row.Ref(&r.nextRow)
 				}
 			}
 		})
 	})
 }
 
-func foldButton(c *ui.Context, total int, open bool, col float32) bool {
-	pal := theme.Of(c)
+func foldButton(total int, open bool, col float32) ui.Element {
 	label, turn := locales.RecShowAll(total), float32(0)
 	if open {
 		label, turn = locales.RecShowLess(), 180
 	}
-	fold := ui.ButtonBase(c.Key("fold")).Margin(0, 0, 0, col+timeGap-6).Padding(2, 6).Radius(6).AlignSelf(ui.Start)
-	if fold.Hovered() {
-		fold.Background(pal.Hover)
-	}
+	fold := ui.ButtonBase().Key("fold").Style(
+		s.Margin(0, 0, 0, col+timeGap-6),
+		s.Padding(2, 6),
+		s.Radius(6),
+		s.AlignSelf(s.Start),
+		s.Dynamic(func() s.Attr {
+			return s.Hover(s.Background(theme.Of().Hover))
+		}),
+	)
 	fold.Children(func() {
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(pal.Accent)
-			ui.Icon(c, theme.Icon("chevron-down")).FontSize(13).TextColor(pal.Accent).Rotate(turn)
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(theme.C.Accent))
+			ui.Icon(theme.Icon("chevron-down")).Style(s.FontSize(13), s.TextColor(theme.C.Accent), s.Rotate(turn))
 		})
 	})
-	return fold.Clicked()
+	return fold
 }

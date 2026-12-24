@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -12,8 +13,8 @@ func TestAnswerTablesHaveSimpleLines(t *testing.T) {
 	var o, cells markdown.Options
 	linesTables(&o, &cells)
 	md := "Fees:\n\n| Time | Weekdays | Sunday |\n|:--|--:|:-:|\n| 8am to 6pm | **$400** | $600 |\n| 10pm to 8am | $800 | $800 |\n"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { markdownView(c, md, &o).FontSize(13.5) })
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() { markdownView(md, &o).Style(s.FontSize(13.5)) })
 	}, 600, 300)
 	tt.Frame()
 	tt.Frame()

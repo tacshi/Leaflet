@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -19,11 +20,11 @@ import (
 // the view around it.
 func linesTables(o, cells *markdown.Options) {
 	cells.ShareSelection = true
-	o.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+	o.Block = func(d *parser.Document, i int) bool {
 		if d.Block(i).Kind != parser.Table {
 			return false
 		}
-		linesTable(c, d, i, cells)
+		linesTable(d, i, cells)
 		return true
 	}
 }
@@ -35,8 +36,7 @@ type answerCell struct {
 	width float32
 }
 
-func linesTable(c *ui.Context, d *parser.Document, i int, cells *markdown.Options) {
-	pal := theme.Of(c)
+func linesTable(d *parser.Document, i int, cells *markdown.Options) {
 	b := d.Block(i)
 	cols := len(b.Align)
 	if cols == 0 {
@@ -62,11 +62,11 @@ func linesTable(c *ui.Context, d *parser.Document, i int, cells *markdown.Option
 		rows = append(rows, out)
 		header = append(header, row.Header)
 	}
-	ui.Column(c).FillWidth().Role(ui.RoleTable).Children(func() {
+	ui.Column().Style(style.Width(style.Fill)).Role(ui.RoleTable).Children(func() {
 		for r, row := range rows {
-			el := ui.Row(c.Key(r)).FillWidth().Gap(16).AlignItems(ui.Stretch).Role(ui.RoleRow)
+			el := ui.Row().Key(r).Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Stretch)).Role(ui.RoleRow)
 			if r > 0 {
-				el.BorderWidth(1, 0, 0, 0).BorderColor(pal.Divider)
+				el.Style(style.BorderWidth(1, 0, 0, 0), style.BorderColor(theme.C.Divider))
 			}
 			el.Children(func() {
 				for k, cell := range row {
@@ -74,11 +74,12 @@ func linesTable(c *ui.Context, d *parser.Document, i int, cells *markdown.Option
 					if header[r] {
 						role = ui.RoleColumnHeader
 					}
-					box := ui.Column(c.Key(k)).Grow(max(weights[k], 2)).Basis(0).MinWidth(36).Padding(7, 0).Role(role)
+					box := ui.Column().Key(k).Style(style.Grow(max(weights[k], 2)), style.Basis(0), style.MinWidth(36), style.Padding(7, 0)).Role(role)
 					box.Children(func() {
-						v := markdown.View(c.Key("md"), cell.md, cells).FillWidth().TextAlign(columnAlign(b.Align[k]))
+						v := markdown.View(cell.md, cells)
+						v.Key("md").Style(style.Width(style.Fill), style.TextAlign(columnAlign(b.Align[k])))
 						if header[r] {
-							v.FontWeight(600)
+							v.Style(style.FontWeight(600))
 						}
 					})
 				}
@@ -89,14 +90,14 @@ func linesTable(c *ui.Context, d *parser.Document, i int, cells *markdown.Option
 
 // columnAlign is how a Markdown table's column of this alignment aligns
 // its text.
-func columnAlign(a parser.Align) ui.Align {
+func columnAlign(a parser.Align) style.Alignment {
 	switch a {
 	case parser.AlignCenter:
-		return ui.Center
+		return style.Center
 	case parser.AlignRight:
-		return ui.End
+		return style.End
 	}
-	return ui.Start
+	return style.Start
 }
 
 // textWidth is how wide cell's text reads, in ems: a character wide in

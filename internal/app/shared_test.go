@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/internal/agents"
 	"leaflet/internal/remote"
 	"leaflet/internal/store"
@@ -63,9 +61,9 @@ func TestPageMarks(t *testing.T) {
 	a.reloadAll()
 	a.openPage(id)
 	p := a.pageByID(id)
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.breadcrumbs(c, *p)
-		a.byline(c, *p)
+	tt := newTester(t, func() {
+		a.breadcrumbs(*p)
+		a.byline(*p)
 	}, 900, 300)
 	tt.Frame()
 	if _, ok := tt.Find(locales.PageViewOnly()); !ok {
@@ -126,7 +124,7 @@ func TestBylineSaysWhoCreated(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(id)
-	tt := ui.NewTester(func(c *ui.Context) { a.byline(c, *a.pageByID(id)) }, 900, 100)
+	tt := newTester(t, func() { a.byline(*a.pageByID(id)) }, 900, 100)
 	tt.Frame()
 	if !tt.HasText(locales.PageBylineCreated(locales.PageBylineSomeone())) || !tt.HasText(locales.PageBylineEditedAt(locales.PageTimeJustNow())) {
 		t.Errorf("byline %v", tt.Texts())
@@ -170,7 +168,7 @@ func TestViewerResolvesOnlyTheirOwnThreads(t *testing.T) {
 	a.reloadAll()
 	a.openPage(id)
 	a.panelOpen, a.panelTab = true, 1
-	tt := ui.NewTester(func(c *ui.Context) { a.commentsPanel(c) }, 400, 800)
+	tt := newTester(t, func() { a.commentsPanel() }, 400, 800)
 	tt.Frame()
 	if !tt.HasText("Their question") {
 		t.Fatalf("no thread in %v", tt.Texts())
@@ -181,7 +179,7 @@ func TestViewerResolvesOnlyTheirOwnThreads(t *testing.T) {
 	if _, err := a.st.AddComment(id, "b2", "My question", "", "", "user", ""); err != nil {
 		t.Fatal(err)
 	}
-	a.page.threads, _ = a.st.Threads(id)
+	a.page.setThreads(a.st.Threads(id))
 	tt.Frame()
 	if !tt.HasText(locales.PanelResolve()) {
 		t.Error("a viewer may not resolve their own thread")
@@ -208,7 +206,7 @@ func TestBylineCountsOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.reload(store.Change{Table: "page_members", PageID: p.ID})
-		tt := ui.NewTester(func(c *ui.Context) { a.byline(c, *a.pageByID(p.ID)) }, 900, 100)
+		tt := newTester(t, func() { a.byline(*a.pageByID(p.ID)) }, 900, 100)
 		tt.Frame()
 		if got := tt.HasText(locales.PageBylineSharedWith(1)); got != c.shared {
 			t.Errorf("with %d members, shared with 1 is %v: %v", len(c.members), got, tt.Texts())

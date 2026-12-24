@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -16,8 +17,8 @@ func foldPage(t *testing.T) (*Editor, *ui.Tester, *fakeHost, map[string]*doc.Nod
 	host := &fakeHost{}
 	e := New(doc.Empty(), host)
 	e.SetWidth(440)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20, 20, 20, 80).Children(func() { e.View(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 20, 20, 80)).Children(func() { e.View() })
 	}, 600, 400)
 	if err := tt.Click("Page"); err != nil {
 		t.Fatal(err)
@@ -256,23 +257,25 @@ func TestBlockLinks(t *testing.T) {
 	}
 	b["a1"].SetDelta(doc.Delta{{Text: "see B", Attrs: doc.Attrs{Href: doc.BlockLink("prd", "b9")}}})
 	e.invalidate(b["a1"].ID)
+	e.Refresh()
 	tt.Frame()
 	r := boxOf(e, b["a1"].ID)
-	tt.ClickAt(r.X+5, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 5, Y: r.Y + r.H/2})
 	if len(host.opened) != 1 || host.opened[0] != "prd#b9" {
 		t.Errorf("opened %v", host.opened)
 	}
 	tt.Advance(time.Second)
 	b["a1"].SetDelta(doc.Delta{{Text: "see 1:23", Attrs: doc.Attrs{Href: doc.MomentLink("prd", "v9", 83)}}})
 	e.invalidate(b["a1"].ID)
+	e.Refresh()
 	tt.Frame()
 	r = boxOf(e, b["a1"].ID)
-	tt.ClickAt(r.X+5, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 5, Y: r.Y + r.H/2})
 	if len(host.opened) != 2 || host.opened[1] != "prd#v9@83" {
 		t.Errorf("opened %v", host.opened)
 	}
 	r = boxOf(e, b["b1"].ID)
-	tt.RightClickAt(r.X+5, r.Y+r.H/2)
+	tt.RightClickAt(ui.Point{X: r.X + 5, Y: r.Y + r.H/2})
 	if err := chooseDrawn(tt, "Copy link to block"); err != nil {
 		t.Fatalf("%v; shown %v", err, tt.Texts())
 	}
@@ -640,6 +643,7 @@ func TestReadOnlyUnfoldsAHeading(t *testing.T) {
 	e, tt, _, b := foldPage(t)
 	b["B"].Set("collapsed", true)
 	e.ReadOnly = true
+	e.Refresh()
 	tt.Frame()
 	if !e.hidden()[b["b1"].ID] {
 		t.Fatal("the section isn't folded")

@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -13,68 +14,121 @@ import (
 	"leaflet/locales"
 )
 
-func (a *App) renderedBlock(c *ui.Context, n *doc.Node, width float32) {
-	pal := theme.Of(c)
+func (a *App) renderedBlock(n *doc.Node, width float32) {
+	a.ensureMounted()
 	_, source := doc.BlockSource(n)
 	name, empty, edit := locales.RenderedMath(), locales.RenderedWriteFormula(), locales.RenderedEditMath()
 	var page func() string
 	if n.Type == "diagram" {
 		name, empty, edit = locales.RenderedDiagram(), locales.RenderedWriteDiagram(), locales.RenderedEditDiagram()
-		page = func() string { return rendered.DiagramPage(source, hexOf(pal.Surface), false) }
-	}
-	editable := a.page != nil && !a.page.editor.ReadOnly
-	const pad = 12
-	box := ui.Column(c.Key("rendered:"+n.ID)).Padding(4, pad, pad).Gap(4).Radius(8).Border(1, ui.Transparent).Background(pal.Surface)
-	hovered := box.Hovered()
-	if hovered {
-		box.BorderColor(pal.Divider)
-	}
-	shown := map[bool]float32{true: 1, false: 0}[hovered]
-	box.Children(func() {
-		ui.Row(c).Height(26).Gap(2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, name).FontSize(12).TextColor(pal.TextMuted).Opacity(shown).Grow(1)
-			if n.Type == "diagram" && strings.TrimSpace(source) != "" {
-				a.zoomTools(c, blockView(n.ID), shown)
-				if barButton(c, "full", "maximize-2", locales.RenderedFullScreen(), shown).Clicked() {
-					a.page.fullDiagram = n.ID
-				}
-			}
-			if editable && strings.TrimSpace(source) != "" {
-				b := ui.ButtonBase(c.Key("edit")).Height(24).Padding(0, 8).Gap(4).Radius(6).TextColor(pal.TextMuted).
-					Opacity(shown).IgnoreInput(shown == 0).AlignItems(ui.Center).Label(edit)
-				if b.Hovered() {
-					b.Background(pal.Hover).TextColor(pal.Text)
-				}
-				b.Children(func() {
-					ui.Icon(c, theme.Icon("pencil")).FontSize(12)
-					ui.Text(c, locales.CommonEdit()).FontSize(12)
-				})
-				if b.Clicked() {
-					a.dialogs.openSource(n)
-				}
+		page = func() string { return rendered.DiagramPage(source, hexOf(theme.Peek().Surface), false) }
+		key, id := blockView(n.ID), n.ID
+		ui.OnCleanup(func() {
+			if a.page == nil || !a.page.editor.HasBlock(id) {
+				a.letGoEmbed(key)
+				delete(a.embedIn, key)
+				delete(a.embedSizes, key)
+				delete(a.embedFailed, key)
+				delete(a.embedToPage, key)
 			}
 		})
-		if strings.TrimSpace(source) == "" {
-			b := ui.ButtonBase(c.Key("write")).Height(56).FillWidth().Center().Gap(6).Radius(6).Background(pal.Ground).
-				TextColor(pal.TextMuted).Label(empty)
-			if b.Hovered() {
-				b.TextColor(pal.Text)
+	}
+	const pad = 12
+	hovered := ui.NewSignal(false)
+	box := ui.Column().Key("rendered:"+n.ID).Style(
+		s.Padding(4, pad, pad), s.Gap(4), s.Radius(8), s.BorderWidth(1),
+		s.Background(theme.C.Surface),
+		s.BorderColor(func() s.Color {
+			if hovered.Get() {
+				return theme.Of().Divider
 			}
-			b.Children(func() {
-				ui.Icon(c, theme.Icon(map[bool]string{true: "workflow", false: "sigma"}[n.Type == "diagram"])).FontSize(15)
-				ui.Text(c, empty).FontSize(13)
+			return s.Transparent
+		}),
+	).OnHover(func(in bool) { hovered.Set(in) })
+	box.Children(func() {
+		ui.Row().Style(s.Height(26), s.Gap(2), s.Align(s.Center)).Children(func() {
+			ui.Text(name).Style(
+				s.FontSize(12), s.TextColor(theme.C.TextMuted), s.Grow(1),
+				s.Opacity(func() float32 {
+					if hovered.Get() {
+						return 1
+					}
+					return 0
+				}),
+			)
+			if n.Type == "diagram" && strings.TrimSpace(source) != "" {
+				a.zoomTools(blockView(n.ID), hovered)
+				barButton("full", "maximize-2", locales.RenderedFullScreen(), hovered).OnClick(func() {
+					if a.page != nil {
+						a.page.fullDiagram = n.ID
+						a.touch()
+					}
+				})
+			}
+			ui.Show(func() bool {
+				a.track()
+				return a.page != nil && !a.page.editor.ReadOnly && strings.TrimSpace(source) != ""
+			}, func() {
+				b := ui.ButtonBase().Key("edit").Style(
+					s.Height(24), s.Padding(0, 8), s.Gap(4), s.Radius(6), s.Align(s.Center),
+					s.Opacity(func() float32 {
+						if hovered.Get() {
+							return 1
+						}
+						return 0
+					}),
+					s.Dynamic(func() s.Attr {
+						pal := theme.Of()
+						return s.Of(
+							s.TextColor(pal.TextMuted),
+							s.Hover(s.Background(pal.Hover), s.TextColor(pal.Text)),
+						)
+					}),
+				).IgnoreInput(func() bool { return !hovered.Get() }).Label(edit)
+				b.Children(func() {
+					ui.Icon(theme.Icon("pencil")).Style(s.FontSize(12))
+					ui.Text(locales.CommonEdit()).Style(s.FontSize(12))
+				})
+				b.OnClick(func() {
+					a.dialogs.openSource(a.liveNode(n))
+					a.touch()
+				})
 			})
-			if b.Clicked() && editable {
-				a.dialogs.openSource(n)
-			}
+		})
+		if strings.TrimSpace(source) == "" {
+			b := ui.ButtonBase().Key("write").Style(
+				s.Height(56), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+				s.Gap(6), s.Radius(6), s.Background(theme.C.Ground),
+				s.Dynamic(func() s.Attr {
+					pal := theme.Of()
+					return s.Of(
+						s.TextColor(pal.TextMuted),
+						s.Hover(s.TextColor(pal.Text)),
+					)
+				}),
+			).Label(empty)
+			b.Children(func() {
+				icon := "sigma"
+				if n.Type == "diagram" {
+					icon = "workflow"
+				}
+				ui.Icon(theme.Icon(icon)).Style(s.FontSize(15))
+				ui.Text(empty).Style(s.FontSize(13))
+			})
+			b.OnClick(func() {
+				if a.page != nil && !a.page.editor.ReadOnly {
+					a.dialogs.openSource(a.liveNode(n))
+					a.touch()
+				}
+			})
 			return
 		}
 		if n.Type == "math_equation" {
-			a.formula(c, source, width-2-2*pad)
+			a.formula(source, width-2-2*pad)
 			return
 		}
 		in := embedInput{src: source, kind: n.Type}
-		a.sandbox(c, blockView(n.ID), in, page, width-2-2*pad, func(content float32) float32 {
+		a.sandbox(blockView(n.ID), in, page, width-2-2*pad, func(content float32) float32 {
 			return min(max(content, 32), 1600)
 		}, 220)
 	})
@@ -83,64 +137,94 @@ func (a *App) renderedBlock(c *ui.Context, n *doc.Node, width float32) {
 // formula draws a formula block's formula on lines of its own, in the
 // middle of the block: broken where it is wider than the block and has
 // places to break, and as its source where it is no formula.
-func (a *App) formula(c *ui.Context, tex string, width float32) {
-	pal := theme.Of(c)
-	size := float32(a.settings.TextSize)
-	f, ok := mathtex.Display(tex, size, 0)
-	if ok && f.Width > width {
-		f, ok = mathtex.Display(tex, size, width)
-	}
-	if !ok {
-		ui.Text(c.Key("source"), tex).Font("monospace").FontSize(12.5).TextColor(pal.Danger).Selectable()
-		return
-	}
-	const pad = 8
-	ui.Box(c.Key("formula")).FillWidth().Height(f.Ascent + f.Descent + 2*pad).Label(tex).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			editor.PaintFormula(p, f, pal.Text, r.X+max((r.W-f.Width)/2, 0), r.Y+pad+f.Ascent)
+func (a *App) formula(tex string, width float32) {
+	ui.DynamicOn(func() float64 {
+		a.track()
+		return a.settings.TextSize
+	}, func(ts float64) {
+		size := float32(ts)
+		f, ok := mathtex.Display(tex, size, 0)
+		if ok && f.Width > width {
+			f, ok = mathtex.Display(tex, size, width)
+		}
+		if !ok {
+			ui.Text(tex).Key("source").Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(theme.C.Danger)).Selectable()
+			return
+		}
+		const pad = 8
+		box := ui.Box().Key("formula").Style(s.Width(s.Fill), s.Height(f.Ascent+f.Descent+2*pad)).Label(tex)
+		box.Draw(func(p *ui.Painter, r ui.Rect) {
+			editor.PaintFormula(p, f, theme.Peek().Text, r.X+max((r.W-f.Width)/2, 0), r.Y+pad+f.Ascent)
 		})
+		ui.Effect(func() {
+			theme.Of()
+			box.Repaint()
+		})
+	})
 }
 
-func barButton(c *ui.Context, key, icon, label string, shown float32) ui.Element {
-	pal := theme.Of(c)
-	b := ui.ButtonBase(c.Key(key)).Size(24, 24).Center().Radius(6).TextColor(pal.TextMuted).
-		Opacity(shown).IgnoreInput(shown == 0).Label(label).Tooltip(label)
-	if b.Hovered() {
-		b.Background(pal.Hover).TextColor(pal.Text)
+func barButton(key, icon, label string, hovered *ui.Signal[bool]) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(
+		s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(6),
+		s.Dynamic(func() s.Attr {
+			pal := theme.Of()
+			return s.Of(
+				s.TextColor(pal.TextMuted),
+				s.Hover(s.Background(pal.Hover), s.TextColor(pal.Text)),
+			)
+		}),
+	).Label(label).Tooltip(label)
+	if hovered != nil {
+		b.Style(s.Opacity(func() float32 {
+			if hovered.Get() {
+				return 1
+			}
+			return 0
+		})).IgnoreInput(func() bool { return !hovered.Get() })
 	}
-	b.Children(func() { ui.Icon(c, theme.Icon(icon)).FontSize(13) })
+	b.Children(func() { ui.Icon(theme.Icon(icon)).Style(s.FontSize(13)) })
 	return b
 }
 
-func (a *App) zoomTools(c *ui.Context, key string, shown float32) {
-	if a.embedZoomed[key] && barButton(c, "zoom-fit", "rotate-ccw", locales.RenderedZoomFit(), shown).Clicked() {
-		a.zoomEmbed(key, "fit")
-	}
-	if barButton(c, "zoom-out", "zoom-out", locales.RenderedZoomOut(), shown).Clicked() {
+func (a *App) zoomTools(key string, hovered *ui.Signal[bool]) {
+	ui.Show(func() bool {
+		a.track()
+		return a.embedZoomed[key]
+	}, func() {
+		barButton("zoom-fit", "rotate-ccw", locales.RenderedZoomFit(), hovered).OnClick(func() {
+			a.zoomEmbed(key, "fit")
+		})
+	})
+	barButton("zoom-out", "zoom-out", locales.RenderedZoomOut(), hovered).OnClick(func() {
 		a.zoomEmbed(key, "out")
-	}
-	if barButton(c, "zoom-in", "zoom-in", locales.RenderedZoomIn(), shown).Clicked() {
+	})
+	barButton("zoom-in", "zoom-in", locales.RenderedZoomIn(), hovered).OnClick(func() {
 		a.zoomEmbed(key, "in")
-	}
+	})
 }
 
-func (a *App) fullDiagram(c *ui.Context, n *doc.Node) {
-	pal := theme.Of(c)
+func (a *App) fullDiagram(n *doc.Node) {
+	a.ensureMounted()
 	key := fullView(n.ID)
 	_, source := doc.BlockSource(n)
-	ui.Column(c.Key(key)).Fill().Padding(0, pagePadX, 16).Children(func() {
-		ui.Row(c).Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, locales.RenderedDiagram()).FontSize(12).TextColor(pal.TextMuted).Grow(1)
-			a.zoomTools(c, key, 1)
-			if barButton(c, "exit-full", "minimize-2", locales.RenderedExitFullScreen(), 1).Clicked() {
+	ui.OnCleanup(func() {
+		a.letGoEmbed(key)
+		delete(a.embedIn, key)
+		delete(a.embedSizes, key)
+	})
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, pagePadX, 16)).Children(func() {
+		ui.Row().Style(s.Height(40), s.Gap(2), s.Align(s.Center)).Children(func() {
+			ui.Text(locales.RenderedDiagram()).Style(s.FontSize(12), s.TextColor(theme.C.TextMuted), s.Grow(1))
+			a.zoomTools(key, nil)
+			barButton("exit-full", "minimize-2", locales.RenderedExitFullScreen(), nil).OnClick(func() {
 				a.leaveFullDiagram()
-			}
+			})
 		})
-		a.sandbox(c, key, embedInput{src: source, kind: "full"}, func() string {
-			return rendered.DiagramPage(source, hexOf(pal.Surface), true)
+		a.sandbox(key, embedInput{src: source, kind: "full"}, func() string {
+			return rendered.DiagramPage(source, hexOf(theme.Peek().Surface), true)
 		}, 0, nil, 0)
 	})
-	c.OnShortcut(0, ui.KeyEscape, a.leaveFullDiagram)
+	ui.Shortcut(0, ui.KeyEscape, a.leaveFullDiagram)
 }
 
 func (a *App) leaveFullDiagram() {
@@ -153,37 +237,59 @@ func (a *App) leaveFullDiagram() {
 	a.letGoEmbed(key)
 	delete(a.embedIn, key)
 	delete(a.embedSizes, key)
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (d *dialogs) openSource(n *doc.Node) {
 	d.sourceOpen, d.sourceID, d.sourceKind = true, n.ID, n.Type
 	_, d.sourceText = doc.BlockSource(n)
+	d.touch()
 }
 
-func (a *App) sourceDialog(c *ui.Context) {
+func (a *App) sourceDialog() {
+	a.ensureMounted()
 	d := &a.dialogs
-	title, subtitle := locales.RenderedMath(), locales.RenderedMathHelp()
-	if d.sourceKind == "diagram" {
-		title, subtitle = locales.RenderedDiagram(), locales.RenderedDiagramHelp()
-	}
-	dialog(c, &d.sourceOpen, 600, func() {
-		dialogHeader(c, title, subtitle, &d.sourceOpen)
-		ui.Column(c).Padding(0, 20, 20).Gap(12).Children(func() {
-			ui.TextArea(c.Key("source"), &d.sourceText).Height(220).Font("monospace").FontSize(12.5).AutoFocus()
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
-					d.sourceOpen = false
+	dialog(&d.sourceOpen, 600, func() {
+		dialogHeader(
+			func() string {
+				a.track()
+				if d.sourceKind == "diagram" {
+					return locales.RenderedDiagram()
 				}
-				if primary(c, "save", "", locales.CommonSave()).Clicked() && a.page != nil && a.canSaveIn(a.page.editor) {
-					id, text := d.sourceID, d.sourceText
-					a.page.editor.Edit(func(content *doc.Content) {
-						if n := content.Find(id); n != nil {
-							key, _ := doc.BlockSource(n)
-							n.Set(key, strings.Trim(text, "\n"))
-						}
-					})
-					d.sourceOpen = false
+				return locales.RenderedMath()
+			},
+			func() string {
+				a.track()
+				if d.sourceKind == "diagram" {
+					return locales.RenderedDiagramHelp()
 				}
+				return locales.RenderedMathHelp()
+			},
+			&d.sourceOpen,
+		)
+		srcSig := bindPtr(a, &d.sourceText)
+		ui.Column().Style(s.Padding(0, 20, 20), s.Gap(12)).Children(func() {
+			ui.TextArea(srcSig).Key("source").Style(s.Height(220), s.Font("monospace"), s.FontSize(12.5)).AutoFocus()
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				button("cancel", "", locales.CommonCancel()).OnClick(func() {
+					d.sourceOpen = false
+					a.touch()
+				})
+				primary("save", "", locales.CommonSave()).OnClick(func() {
+					if a.page != nil && a.canSaveIn(a.page.editor) {
+						id, text := d.sourceID, d.sourceText
+						a.page.editor.Edit(func(content *doc.Content) {
+							if n := content.Find(id); n != nil {
+								key, _ := doc.BlockSource(n)
+								n.Set(key, strings.Trim(text, "\n"))
+							}
+						})
+						d.sourceOpen = false
+						a.touch()
+					}
+				})
 			})
 		})
 	})

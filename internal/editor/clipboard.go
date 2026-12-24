@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"leaflet/internal/doc"
@@ -27,7 +27,7 @@ func (e *Editor) CopyPlainText() {
 	if text == "" {
 		return
 	}
-	e.services.WriteClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(text)))))
+	e.writeClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(text)))))
 }
 
 func (e *Editor) copySelection() {
@@ -49,11 +49,11 @@ func (e *Editor) copySelection() {
 	}
 	reps = append(reps, transfer.Bytes(transfer.HTML, []byte(rich.HTML())), transfer.Bytes(transfer.Text, []byte(text)),
 		transfer.Bytes(clipFormat, []byte(clip.token)))
-	e.services.WriteClipboardData(transfer.New(transfer.NewItem(reps...)))
+	e.writeClipboardData(transfer.New(transfer.NewItem(reps...)))
 }
 
 func (e *Editor) pasteClipboard(plain bool) {
-	data := e.services.ReadClipboardData(richtext.Format, transfer.HTML, richtext.RTF, transfer.Text, clipFormat)
+	data := e.readClipboardData(richtext.Format, transfer.HTML, richtext.RTF, transfer.Text, clipFormat)
 	raw, _ := data.Read(transfer.Text)
 	text := string(raw)
 	if token, err := data.Read(clipFormat); err != nil || string(token) != clip.token {
@@ -93,7 +93,7 @@ func uncolored(t richtext.Text) richtext.Text {
 		p.Runs = slices.Clone(p.Runs)
 		for i := range p.Runs {
 			a := &p.Runs[i].Attributes
-			a.Color, a.Background = ui.Color{}, ui.Color{}
+			a.Color, a.Background = style.Color{}, style.Color{}
 		}
 		paras = append(paras, p)
 	}

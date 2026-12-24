@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents"
@@ -67,26 +68,46 @@ func (a *App) Tint(pageID string, ids []string) {
 	for _, id := range ids {
 		a.page.tinted[id] = true
 	}
-	a.dialogs.hideRun = ""
+	if a.dialogs.hideRun = ""; a.page.editor != nil {
+		a.page.editor.Refresh()
+	}
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 type host struct{ a *App }
 
 func (h *host) PageTitle(id string) string { return h.a.pageTitleOf(id) }
 func (h *host) OpenPage(id string)         { h.a.openPage(id) }
-func (h *host) Image(c *ui.Context, n *doc.Node) (ui.ImageSource, *ui.VideoPlayer, bool) {
-	redraw := func() { h.a.update(func() {}) }
-	pic, url, failed := h.a.blockImage(c, n, redraw)
+func (h *host) Image(n *doc.Node) (ui.ImageSource, *ui.VideoPlayer, bool) {
+	redraw := func() {
+		h.a.update(func() {
+			if h.a.page != nil && h.a.page.editor != nil {
+				h.a.page.editor.Refresh()
+			}
+		})
+	}
+	pic, url, failed := h.a.blockImage(n, redraw)
 	if pic != nil {
 		return pic, h.a.images.player(url, n.ID, redraw), false
 	}
 	return nil, nil, failed
 }
 
+func (h *host) HoldImage(n *doc.Node, p *ui.VideoPlayer) {
+	if h.a.images == nil || n == nil || p == nil {
+		return
+	}
+	id := n.ID
+	h.a.images.holdPlayer(id, p)
+	ui.OnCleanup(func() { h.a.images.releasePlayer(id, p) })
+}
+
 // blockImage is the picture an image block shows and the link it is read
 // by, or failed when there is none to show; redraw is called once a file it
 // waits for has downloaded.
-func (a *App) blockImage(c *ui.Context, n *doc.Node, redraw func()) (pic ui.ImageSource, url string, failed bool) {
+func (a *App) blockImage(n *doc.Node, redraw func()) (pic ui.ImageSource, url string, failed bool) {
 	downloaded := func(ok bool) {
 		if ok {
 			redraw()
@@ -108,7 +129,7 @@ func (a *App) blockImage(c *ui.Context, n *doc.Node, redraw func()) (pic ui.Imag
 		}
 		url = fileURL(path)
 	}
-	b, failed := a.images.get(c, url, 0)
+	b, failed := a.images.get(url, 0)
 	if b != nil {
 		return b, url, false
 	}
@@ -118,15 +139,15 @@ func (a *App) blockImage(c *ui.Context, n *doc.Node, redraw func()) (pic ui.Imag
 	}
 	return nil, url, failed
 }
-func (h *host) Embed(c *ui.Context, n *doc.Node, width float32) { h.a.embedBlock(c, n, width) }
-func (h *host) Video(c *ui.Context, n *doc.Node, width float32) { h.a.videoBlock(c, n, width) }
-func (h *host) VideoMenu(m *ui.Menu, n *doc.Node)               { h.a.videoMenu(m, n) }
-func (h *host) Card(c *ui.Context, n *doc.Node)                 { h.a.linkPreviewBlock(c, n) }
-func (h *host) FactCard(c *ui.Context, n *doc.Node, w float32)  { h.a.factCardBlock(c, n, w) }
-func (h *host) Map(c *ui.Context, n *doc.Node, _ float32)       { h.a.mapBlock(c, n) }
-func (h *host) File(c *ui.Context, n *doc.Node, width float32)  { h.a.fileBlock(c, n, width) }
-func (h *host) FileMenu(c *ui.Context, m *ui.Menu, n *doc.Node) { h.a.fileMenu(c, m, n) }
-func (h *host) Recording(c *ui.Context, n *doc.Node)            { h.a.recordingBlock(c, n) }
+func (h *host) Embed(n *doc.Node, width float32)  { h.a.embedBlock(n, width) }
+func (h *host) Video(n *doc.Node, width float32)  { h.a.videoBlock(n, width) }
+func (h *host) VideoMenu(m *ui.Menu, n *doc.Node) { h.a.videoMenu(m, n) }
+func (h *host) Card(n *doc.Node)                  { h.a.linkPreviewBlock(n) }
+func (h *host) FactCard(n *doc.Node, w float32)   { h.a.factCardBlock(n, w) }
+func (h *host) Map(n *doc.Node, _ float32)        { h.a.mapBlock(n) }
+func (h *host) File(n *doc.Node, width float32)   { h.a.fileBlock(n, width) }
+func (h *host) FileMenu(m *ui.Menu, n *doc.Node)  { h.a.fileMenu(m, n) }
+func (h *host) Recording(n *doc.Node)             { h.a.recordingBlock(n) }
 
 func (h *host) CommentCount(blockID string) int {
 	if h.a.page == nil {
@@ -137,41 +158,49 @@ func (h *host) CommentCount(blockID string) int {
 
 func (h *host) OpenComments(blockID string) { h.a.showComments(blockID) }
 
-func (h *host) CommentPreview(c *ui.Context, blockID string) {
+func (h *host) CommentPreview(blockID string) {
 	a := h.a
 	if a.page == nil {
 		return
 	}
-	pal := theme.Of(c)
-	ui.Scroll(c).MaxHeight(316).Children(func() {
-		ui.Column(c).Gap(12).Children(func() {
-			for _, t := range a.page.threads {
-				if t.Root.BlockID != blockID || t.Root.Resolved {
-					continue
+	a.ensureMounted()
+	ui.ScrollView().Style(style.MaxHeight(316)).Children(func() {
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			ui.Dynamic(func() {
+				a.track()
+				if a.page == nil {
+					return
 				}
-				ui.Column(c.Key(t.Root.ID)).Gap(8).Children(func() {
-					if t.Root.Quote != "" {
-						quoteChip(c, t.Root.Quote)
+				for _, t := range a.page.threads {
+					if t.Root.BlockID != blockID || t.Root.Resolved {
+						continue
 					}
-					for _, cm := range t.All() {
-						ui.Column(c.Key(cm.ID)).Gap(3).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								avatar(c, cm.AuthorName, 18, cm.AuthorKind == "agent")
-								ui.Text(c, cm.AuthorName).FontSize(12.5).FontWeight(600).TextColor(pal.Text).SingleLine()
-								if cm.AuthorKind == "guest" {
-									ui.Text(c, locales.PanelViaPublicLink()).FontSize(11.5).TextColor(pal.TextMuted).SingleLine()
+					t := t
+					ui.Column().Key(t.Root.ID).Style(style.Gap(8)).Children(func() {
+						if t.Root.Quote != "" {
+							quoteChip(t.Root.Quote)
+						}
+						for _, cm := range t.All() {
+							cm := cm
+							ui.Column().Key(cm.ID).Style(style.Gap(3)).Children(func() {
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									avatar(cm.AuthorName, 18, cm.AuthorKind == "agent")
+									ui.Text(cm.AuthorName).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(theme.C.Text), style.SingleLine(true))
+									if cm.AuthorKind == "guest" {
+										ui.Text(locales.PanelViaPublicLink()).Style(style.FontSize(11.5), style.TextColor(theme.C.TextMuted), style.SingleLine(true))
+									}
+									ui.Text(humanTime(cm.CreatedAt)).Style(style.FontSize(11.5), style.TextColor(theme.C.TextMuted), style.SingleLine(true))
+								})
+								if !cm.DeletedAt.IsZero() {
+									ui.Text(commentBody(cm)).Style(style.FontSize(13), style.TextColor(theme.C.Text), style.PaddingStart(24))
+								} else {
+									a.commentText(cm.Body).Style(style.FontSize(13), style.PaddingStart(24))
 								}
-								ui.Text(c, humanTime(cm.CreatedAt)).FontSize(11.5).TextColor(pal.TextMuted).SingleLine()
 							})
-							if !cm.DeletedAt.IsZero() {
-								ui.Text(c, commentBody(cm)).FontSize(13).TextColor(pal.Text).Wrap().PaddingStart(24)
-							} else {
-								a.commentText(c, cm.Body).FontSize(13).PaddingStart(24)
-							}
-						})
-					}
-				})
-			}
+						}
+					})
+				}
+			})
 		})
 	})
 }
@@ -240,6 +269,9 @@ func (h *host) Pick(t editor.Trigger, item editor.MenuItem) {
 			choice := store.ModelChoice{ProviderID: strings.TrimPrefix(item.Key, "agent:")}
 			at := editor.Pos{ID: t.ID, Off: t.Off}
 			a.dialogs.inline = &inlinePrompt{blockID: t.ID, agent: choice, agentName: item.Label, from: at, to: at}
+			if a.revSig != nil {
+				a.touch()
+			}
 		case strings.HasPrefix(item.Key, "page:"):
 			ed.InsertPageMention(t, strings.TrimPrefix(item.Key, "page:"), item.Label)
 		case strings.HasPrefix(item.Key, "user:"):
@@ -287,6 +319,9 @@ func (h *host) Pick(t editor.Trigger, item editor.MenuItem) {
 func (h *host) Comment(blockID, quote string) {
 	h.a.panelOpen, h.a.panelTab = true, 1
 	h.a.dialogs.newComment = &newComment{blockID: blockID, quote: quote}
+	if h.a.revSig != nil {
+		h.a.touch()
+	}
 }
 
 func (h *host) AskAgent(blockID, quote string) {
@@ -297,6 +332,9 @@ func (h *host) AskAgent(blockID, quote string) {
 		ip.blocks = h.a.page.editor.SelectedBlocks()
 	}
 	h.a.dialogs.inline = ip
+	if h.a.revSig != nil {
+		h.a.touch()
+	}
 }
 
 func (h *host) EditBlock(blockID string) {
@@ -703,7 +741,7 @@ func inFolder(dir, path string) bool { return export.InFolder(dir, path) }
 
 var embedURL = map[bool]string{true: "https://embed.app.capyvibe.leaflet/", false: "about:blank"}[runtime.GOOS == "windows"]
 
-func hexOf(c ui.Color) string {
+func hexOf(c style.Color) string {
 	const digits = "0123456789abcdef"
 	out := []byte{'#'}
 	for _, v := range []uint8{c.R, c.G, c.B} {
@@ -764,11 +802,27 @@ func (s *embedScroll) Scroll(id string, dy float64) {
 	})
 }
 
+type embedWheelKey struct {
+	rev uint64
+	dy  float32
+}
+
 func (a *App) scrollByEmbeds(ps *pageState) {
-	if dy := a.embedWheel; dy != 0 {
+	a.ensureMounted()
+	sc := ps.scrollState()
+	ui.Watch(func() embedWheelKey {
+		a.ensureUI()
+		return embedWheelKey{rev: a.revSig.Get(), dy: a.embedWheel}
+	}, func(k, _ embedWheelKey) {
+		if k.dy == 0 {
+			return
+		}
 		a.embedWheel = 0
-		ps.scroll.Y = max(min(ps.scroll.Y+max(min(dy, maxEmbedWheel), -maxEmbedWheel), ps.scroll.MaxY), 0)
-	}
+		y := ui.Untrack(sc.Y)
+		maxY := ui.Untrack(sc.MaxY)
+		step := max(min(k.dy, maxEmbedWheel), -maxEmbedWheel)
+		sc.ScrollTo(0, max(min(y+step, maxY), 0))
+	})
 }
 
 // embedTitle is an embed's title as it shows: the one an embed gets without
@@ -780,37 +834,68 @@ func embedTitle(n *doc.Node) string {
 	return locales.DialogEmbedTitle()
 }
 
-func (a *App) embedBlock(c *ui.Context, n *doc.Node, width float32) {
+func (a *App) embedBlock(n *doc.Node, width float32) {
 	switch n.Type {
 	case "math_equation", "diagram":
-		a.renderedBlock(c, n, width)
+		a.renderedBlock(n, width)
 		return
 	}
-	pal := theme.Of(c)
+	a.ensureMounted()
+	key, id := blockView(n.ID), n.ID
+	ui.OnCleanup(func() {
+		if a.page == nil || !a.page.editor.HasBlock(id) {
+			a.letGoEmbed(key)
+			delete(a.embedIn, key)
+			delete(a.embedSizes, key)
+			delete(a.embedFailed, key)
+			delete(a.embedToPage, key)
+		}
+	})
 	height := float32(min(max(n.Int("height", 320), 120), 1200))
 	const pad = 14
-	box := ui.Column(c.Key("embed:"+n.ID)).Padding(12, pad, pad).Gap(10).Radius(10).Border(1, pal.Divider).Background(pal.Surface)
-	hovered := box.Hovered()
+	hovered := ui.NewSignal(false)
+	box := ui.Column().Key("embed:"+n.ID).Style(
+		style.Padding(12, pad, pad), style.Gap(10), style.Radius(10),
+		style.BorderWidth(1), style.BorderColor(theme.C.Divider), style.Background(theme.C.Surface),
+	).OnHover(func(in bool) { hovered.Set(in) })
 	box.Children(func() {
-		ui.Row(c).Height(24).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, embedTitle(n)).FontWeight(650).FontSize(15).TextColor(pal.Text).Grow(1).SingleLine()
-			if a.page != nil && !a.page.editor.ReadOnly {
-				b := ui.ButtonBase(c.Key("edit")).Height(24).Padding(0, 8).Gap(4).Radius(6).TextColor(pal.TextMuted).
-					Opacity(map[bool]float32{true: 1, false: 0}[hovered]).IgnoreInput(!hovered).AlignItems(ui.Center).Label(locales.HostEditEmbed())
-				if b.Hovered() {
-					b.Background(pal.Hover)
-				}
+		ui.Row().Style(style.Height(24), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Text(func() string {
+				a.track()
+				return embedTitle(a.liveNode(n))
+			}).Style(style.FontWeight(650), style.FontSize(15), style.TextColor(theme.C.Text), style.Grow(1), style.SingleLine(true))
+			ui.Show(func() bool {
+				a.track()
+				return a.page != nil && !a.page.editor.ReadOnly
+			}, func() {
+				b := ui.ButtonBase().Key("edit").Style(
+					style.Height(24), style.Padding(0, 8), style.Gap(4), style.Radius(6), style.Align(style.Center),
+					style.Opacity(func() float32 {
+						if hovered.Get() {
+							return 1
+						}
+						return 0
+					}),
+					style.Dynamic(func() style.Attr {
+						pal := theme.Of()
+						return style.Of(
+							style.TextColor(pal.TextMuted),
+							style.Hover(style.Background(pal.Hover)),
+						)
+					}),
+				).IgnoreInput(func() bool { return !hovered.Get() }).Label(locales.HostEditEmbed())
 				b.Children(func() {
-					ui.Icon(c, theme.Icon("pencil")).FontSize(12)
-					ui.Text(c, locales.CommonEdit()).FontSize(12)
+					ui.Icon(theme.Icon("pencil")).Style(style.FontSize(12))
+					ui.Text(locales.CommonEdit()).Style(style.FontSize(12))
 				})
-				if b.Clicked() {
-					a.dialogs.editEmbed(n)
-				}
-			}
+				b.OnClick(func() {
+					a.dialogs.editEmbed(a.liveNode(n))
+					a.touch()
+				})
+			})
 		})
 		html := n.Str("html")
-		a.sandbox(c, blockView(n.ID), embedInput{src: html, kind: n.Type}, func() string { return html }, width-2-2*pad, embedFrame, height)
+		a.sandbox(key, embedInput{src: html, kind: n.Type}, func() string { return html }, width-2-2*pad, embedFrame, height)
 	})
 }
 
@@ -822,103 +907,184 @@ func embedFrame(content float32) float32 { return min(max(content, 120), 1200) }
 
 type embedInput struct {
 	src, kind string
-	bg        ui.Color
+	bg        style.Color
 	dark      bool
 	toPage    bool
 }
 
-func (a *App) sandbox(c *ui.Context, key string, in embedInput, page func() string, w float32, fit func(float32) float32, height float32) {
-	pal := theme.Of(c)
-	in.bg, in.dark = pal.Surface, pal.Dark
+type embedZone uint8
+
+const (
+	embedMidZone embedZone = iota
+	embedNearZone
+	embedFarZone
+)
+
+type sandboxWatchKey struct {
+	rev  uint64
+	zone embedZone
+	bg   style.Color
+	dark bool
+}
+
+type sandboxView struct {
+	v   *mygo.WebView
+	err string
+}
+
+func (a *App) sandbox(key string, in embedInput, page func() string, w float32, fit func(float32) float32, height float32) {
+	a.ensureMounted()
 	if a.embedBuilt == nil {
 		a.embedBuilt = map[string]bool{}
 	}
 	a.embedBuilt[key] = true
-	size, sized := a.embedSizes[key]
-	if sized && fit != nil && abs32(size.w-w) < 4 {
-		height = fit(size.h)
+
+	initZone := embedMidZone
+	if fit == nil {
+		initZone = embedNearZone
 	}
-	ready := sized && !size.kept
-	v := a.embeds[key]
-	if v != nil && a.embedToPage[key] != in.toPage {
-		a.letGoEmbed(key)
-		delete(a.embedIn, key)
-		v = nil
-	}
-	if why, failed := a.embedFailed[key]; v == nil && failed {
-		ui.Text(c, locales.HostEmbedError(why)).TextColor(pal.TextMuted)
-		return
-	}
+	zone := ui.NewSignal(initZone)
 	var holder ui.Element
-	near := true
 	if fit != nil {
-		holder = ui.Column(c.Key("frame:" + key)).FillWidth()
-		var far bool
-		near, far = embedNear(c, holder.Bounds())
-		if v != nil && far {
+		holder = ui.Column().Key("frame:" + key).Style(style.Width(style.Fill))
+		ui.AfterFrame(func() {
+			near, far := embedNear(holder.Bounds())
+			switch {
+			case near:
+				zone.Set(embedNearZone)
+			case far:
+				zone.Set(embedFarZone)
+			default:
+				zone.Set(embedMidZone)
+			}
+		})
+	}
+
+	viewSig := ui.NewSignal(sandboxView{})
+	heightSig := ui.NewSignal(height)
+	readySig := ui.NewSignal(false)
+
+	ui.Watch(func() sandboxWatchKey {
+		pal := theme.Of()
+		a.ensureUI()
+		return sandboxWatchKey{
+			rev:  a.revSig.Get(),
+			zone: zone.Get(),
+			bg:   pal.Surface,
+			dark: pal.Dark,
+		}
+	}, func(k, _ sandboxWatchKey) {
+		curIn := in
+		curIn.bg, curIn.dark = k.bg, k.dark
+		size, sized := a.embedSizes[key]
+		curH := height
+		if sized && fit != nil && abs32(size.w-w) < 4 {
+			curH = fit(size.h)
+		}
+		ready := sized && !size.kept
+		v := a.embeds[key]
+		if v != nil && a.embedToPage[key] != curIn.toPage {
+			a.letGoEmbed(key)
+			delete(a.embedIn, key)
+			v = nil
+		}
+		if why, failed := a.embedFailed[key]; v == nil && failed {
+			heightSig.Set(curH)
+			readySig.Set(false)
+			viewSig.Set(sandboxView{err: why})
+			return
+		}
+		if fit != nil && v != nil && k.zone == embedFarZone {
 			a.letGoEmbed(key)
 			v = nil
 		}
-	}
-	made := false
-	if v == nil && near && a.win != nil {
-		wv, err := a.win.NewWebView(embedViewOptions(pal.Surface, in.toPage))
-		if err != nil {
-			log.Printf("embed %s: %v", key, err)
-			a.embedFailed[key] = err.Error()
-			ui.Text(c, locales.HostEmbedError(err.Error())).TextColor(pal.TextMuted)
-			return
-		}
-		p := wv.Page()
-		p.OnWillNavigate(func(e *mygo.NavigateEvent) {
-			if !strings.HasPrefix(e.URL, "about:") && !strings.HasPrefix(e.URL, "data:") {
-				e.PreventDefault()
+		made := false
+		if v == nil && k.zone == embedNearZone && a.win != nil {
+			wv, err := a.win.NewWebView(embedViewOptions(k.bg, curIn.toPage))
+			if err != nil {
+				log.Printf("embed %s: %v", key, err)
+				a.embedFailed[key] = err.Error()
+				heightSig.Set(curH)
+				readySig.Set(false)
+				viewSig.Set(sandboxView{err: err.Error()})
+				return
 			}
-		})
-		p.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
-		a.embeds[key] = wv
-		if in.toPage {
-			a.embedToPage[key] = true
-		} else {
-			delete(a.embedToPage, key)
+			p := wv.Page()
+			p.OnWillNavigate(func(e *mygo.NavigateEvent) {
+				if !strings.HasPrefix(e.URL, "about:") && !strings.HasPrefix(e.URL, "data:") {
+					e.PreventDefault()
+				}
+			})
+			p.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+			a.embeds[key] = wv
+			if curIn.toPage {
+				a.embedToPage[key] = true
+			} else {
+				delete(a.embedToPage, key)
+			}
+			v, made = wv, true
 		}
-		v, made = wv, true
-	}
-	if v != nil && (made || a.embedIn[key] != in) {
-		if was, ok := a.embedIn[key]; ok && was == in && sized {
-			size.kept = true
-			a.embedSizes[key] = size
-		} else {
-			delete(a.embedSizes, key)
+		if v != nil && (made || a.embedIn[key] != curIn) {
+			if was, ok := a.embedIn[key]; ok && was == curIn && sized {
+				size.kept = true
+				a.embedSizes[key] = size
+			} else {
+				delete(a.embedSizes, key)
+			}
+			v.Page().LoadHTML(rendered.EmbedPage(key, page(), hexOf(curIn.bg), curIn.dark, !curIn.toPage), embedURL)
+			a.embedIn[key] = curIn
+			delete(a.embedZoomed, key)
+			ready = false
 		}
-		v.Page().LoadHTML(rendered.EmbedPage(key, page(), hexOf(in.bg), in.dark, !in.toPage), embedURL)
-		a.embedIn[key] = in
-		delete(a.embedZoomed, key)
-		ready = false
-	}
+		heightSig.Set(curH)
+		readySig.Set(ready)
+		viewSig.Set(sandboxView{v: v})
+	})
+
 	show := func() {
-		if v == nil {
-			ui.Box(c).Height(height).FillWidth().Radius(6).Background(pal.Ground)
-			return
-		}
-		wv := ui.WebView(c, v).FillWidth().Radius(6)
-		if wv.Hovered() {
-			a.embedOver = key
-		} else if a.embedOver == key {
-			a.embedOver = ""
-		}
-		if fit == nil {
-			wv.Grow(1)
-			if !ready {
-				wv.Opacity(0)
+		ui.DynamicOn(viewSig.Get, func(sv sandboxView) {
+			if sv.err != "" {
+				ui.Text(locales.HostEmbedError(sv.err)).Style(style.TextColor(theme.C.TextMuted))
+				return
 			}
-			return
-		}
-		wv.Height(height)
-		if !ready {
-			wv.Opacity(0)
-			ui.Box(c).Height(height).FillWidth().Margin(-height, 0, 0, 0).Radius(6).Background(pal.Ground)
-		}
+			if sv.v == nil {
+				ui.Box().Style(style.Height(heightSig), style.Width(style.Fill), style.Radius(6), style.Background(theme.C.Ground))
+				return
+			}
+			wv := ui.WebView(sv.v).Style(style.Width(style.Fill), style.Radius(6))
+			wv.OnHover(func(over bool) {
+				if over {
+					a.embedOver = key
+				} else if a.embedOver == key {
+					a.embedOver = ""
+				}
+			})
+			ui.OnCleanup(func() {
+				if a.embedOver == key {
+					a.embedOver = ""
+				}
+			})
+			opacity := func() float32 {
+				if readySig.Get() {
+					return 1
+				}
+				return 0
+			}
+			if fit == nil {
+				wv.Style(style.Grow(1), style.Opacity(opacity))
+				return
+			}
+			wv.Style(style.Height(heightSig), style.Opacity(opacity))
+			ui.Show(func() bool { return !readySig.Get() }, func() {
+				ui.Box().Style(
+					style.Width(style.Fill), style.Radius(6), style.Background(theme.C.Ground),
+					style.Dynamic(func() style.Attr {
+						h := heightSig.Get()
+						return style.Of(style.Height(h), style.Margin(-h, 0, 0, 0))
+					}),
+				)
+			})
+		})
 	}
 	if fit == nil {
 		show()
@@ -927,19 +1093,19 @@ func (a *App) sandbox(c *ui.Context, key string, in embedInput, page func() stri
 	holder.Children(show)
 }
 
-func embedViewOptions(bg ui.Color, toPage bool) mygo.WebViewOptions {
+func embedViewOptions(bg style.Color, toPage bool) mygo.WebViewOptions {
 	return mygo.WebViewOptions{BackgroundColor: hexOf(bg), ScrollToContainer: toPage,
 		Page: mygo.PageOptions{TrustedOrigins: []string{strings.TrimSuffix(embedURL, "/")},
 			PreloadScript: rendered.NoRTC, PreloadAllFrames: true}}
 }
 
-func embedNear(c *ui.Context, r ui.Rect) (near, far bool) {
-	_, wh := c.Size()
+func embedNear(r ui.Rect) (near, far bool) {
+	c := ui.Current()
+	wh := ui.Untrack(func() float32 { return c.Size().Get().Height })
 	if wh <= 0 {
 		return true, false
 	}
 	if r.W <= 0 && r.H <= 0 {
-		c.Invalidate()
 		return false, false
 	}
 	var away float32

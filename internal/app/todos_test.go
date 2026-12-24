@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/internal/agents"
 	"leaflet/internal/core"
 	"leaflet/internal/doc"
@@ -134,7 +132,7 @@ func TestTodosView(t *testing.T) {
 	}
 	a.reloadAll()
 	a.settings.SidebarTab = tabPages
-	tt := ui.NewTester(a.view, 1300, 700)
+	tt := newTester(t, a.view, 1300, 700)
 	tt.Frame()
 	if err := tt.Click("To-dos"); err != nil {
 		t.Fatal(err)
@@ -188,10 +186,8 @@ func TestTodoClickScrollsItsPageToIt(t *testing.T) {
 	notes, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes", Content: doc.FromBlocks([]*doc.Node{textNode("Hello")})})
 	a.reloadAll()
 	a.openPage(notes.ID)
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		a.view(c)
+	tt := newTester(t, func() {
+		a.view()
 	}, 1300, 700)
 	tt.Frame()
 	if err := tt.Click("Today"); err != nil {
@@ -208,7 +204,7 @@ func TestTodoClickScrollsItsPageToIt(t *testing.T) {
 		t.Fatal("the to-do's page isn't open at it")
 	}
 	top, ok := a.page.editor.BlockTop("t1")
-	view := a.page.view.Bounds(ctx)
+	view := a.page.view.Bounds()
 	if !ok || view.H == 0 || top-view.Y < 0 || top-view.Y > 2*scrollMargin {
 		t.Errorf("the to-do is %v below the top of the page (shown %v)", top-view.Y, ok)
 	}
@@ -234,7 +230,7 @@ func TestTodosOfAPageToView(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openDay(time.Now().Format(time.DateOnly))
-	tt := ui.NewTester(a.view, 1300, 700)
+	tt := newTester(t, a.view, 1300, 700)
 	tt.Frame()
 	if !tt.HasText("Review the budget") {
 		t.Fatalf("not listed: %v", tt.Texts())
@@ -353,7 +349,7 @@ func TestTodoDayView(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reloadAll()
-	tt := ui.NewTester(a.view, 1300, 700)
+	tt := newTester(t, a.view, 1300, 700)
 	tt.Frame()
 	for _, s := range []string{"Yesterday", "Today", "Tomorrow"} {
 		if !tt.HasText(s) {
@@ -379,8 +375,8 @@ func TestTodoDayView(t *testing.T) {
 			t.Errorf("%q, not due today, on today's page: %v", s, tt.Texts())
 		}
 	}
-	if a.todoRow != 1 {
-		t.Errorf("row %d chosen, want today's", a.todoRow)
+	if a.todoSel == nil || a.todoSel.Peek() != now.Format(time.DateOnly) {
+		t.Errorf("day %q chosen, want today's", a.todoSel)
 	}
 	if err := tt.Click("Yesterday"); err != nil {
 		t.Fatal(err)
@@ -398,8 +394,8 @@ func TestTodoDayView(t *testing.T) {
 	if a.page == nil || a.page.id != work.ID {
 		t.Fatalf("a click on a page's name didn't open it: %+v", a.route)
 	}
-	if a.todoRow != -1 {
-		t.Errorf("a day still chosen, row %d, with a page open", a.todoRow)
+	if a.todoSel != nil && a.todoSel.Peek() != "" {
+		t.Errorf("a day still chosen, %q, with a page open", a.todoSel.Peek())
 	}
 }
 

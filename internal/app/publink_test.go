@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/internal/agents"
 	"leaflet/internal/doc"
 	"leaflet/internal/remote"
@@ -1045,7 +1043,7 @@ func TestShareDialogNamesTheLinkInLeaflet(t *testing.T) {
 	a.reloadAll()
 	a.cloudflared.busy = true
 	a.dialogs.shareOpen, a.dialogs.sharePage = true, pg.ID
-	tt := ui.NewTester(func(c *ui.Context) { a.shareDialog(c) }, 700, 700)
+	tt := newTester(t, func() { a.shareDialog() }, 700, 700)
 	tt.Frame()
 	for _, want := range []string{locales.PubTitle(), locales.DialogShareAppLink(), locales.DialogShareAppLinkHint(), "Copy Leaflet link"} {
 		if !tt.HasText(want) {

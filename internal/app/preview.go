@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	codeeditor "github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -33,7 +34,6 @@ type filePreview struct {
 	md   string
 	mdo  markdown.Options
 	rows [][]string
-	list ui.ListState
 
 	wv      *mygo.WebView
 	address string
@@ -60,14 +60,23 @@ func (a *App) previewFile(f store.File) {
 		} else {
 			p.loading, p.failed = false, true
 		}
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 	if path != "" {
 		a.loadPreview(p, path)
+		if a.revSig != nil {
+			a.touch()
+		}
 		return
 	}
 	a.notHere(f, fetching)
 	if _, downloading := a.downloads[f.ID]; !downloading {
 		p.loading, p.failed = false, true
+	}
+	if a.revSig != nil {
+		a.touch()
 	}
 }
 
@@ -95,6 +104,9 @@ func (a *App) loadPreview(p *filePreview, path string) {
 		}, func() {
 			if a.preview == p {
 				a.showPreview(p, text, rows, rowsCut, limit, err)
+				if a.revSig != nil {
+					a.touch()
+				}
 			}
 		})
 	}
@@ -130,10 +142,12 @@ func (a *App) showPreview(p *filePreview, text filepreview.Text, rows [][]string
 	switch p.kind {
 	case doc.FileMarkdown:
 		p.md = text.Text
-		p.mdo.OnLink = func(url string) {
+		p.mdo.OnLink = func(url string) bool {
 			if ui.SafeToOpen(url) {
 				openLink(url)
+				return true
 			}
+			return false
 		}
 	case doc.FileTable:
 		p.rows = rows
@@ -192,105 +206,164 @@ func (a *App) closePreview() {
 		p.wv.Destroy()
 		a.media.Revoke(p.address)
 	}
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
-func (a *App) previewView(c *ui.Context) {
-	pal := theme.Of(c)
-	p := a.preview
-	bar := c.TitleBar()
-	ui.Column(c.Key("preview")).Fill().Background(pal.Surface).Children(func() {
-		ui.Row(c.Key("preview-bar")).Height(max(bar.Height, headerHeight)).Padding(0, bar.Right+12, 0, bar.Left+12).Gap(8).AlignItems(ui.Center).
-			DragWindow().BorderWidth(0, 0, 1, 0).BorderColor(pal.Divider).Children(func() {
-			ui.Text(c, p.file.Name).FontSize(13.5).FontWeight(600).TextColor(pal.Text).SingleLine().Grow(1)
-			tools(c, func() {
-				if iconButton(c, "open", "external-link", locales.CardOpenExternally()).Clicked() {
-					a.openFile(p.file)
-				}
-				if iconButton(c, "close", "x", locales.CommonClose()).Clicked() {
-					a.closePreview()
-				}
-			})
-		})
-		if a.preview == nil {
+func (a *App) previewView() {
+	a.mountUI()
+	c := ui.Current()
+	ui.DynamicOn(func() *filePreview {
+		a.track()
+		return a.preview
+	}, func(p *filePreview) {
+		if p == nil {
 			return
 		}
-		if p.notice != "" {
-			ui.Text(c, p.notice).FontSize(12.5).TextColor(pal.TextMuted).Padding(8, 16)
-		}
-		ui.Column(c.Key("preview-body")).Grow(1).FillWidth().Children(func() { a.previewBody(c, p) })
+		ui.Column().Key("preview").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.C.Surface)).Children(func() {
+			ui.Row().Key("preview-bar").Style(
+				s.Gap(8), s.Align(s.Center), s.BorderColor(theme.C.Divider), s.BorderWidth(0, 0, 1, 0),
+				s.Dynamic(func() s.Attr {
+					bar := c.TitleBar().Get()
+					return s.Of(s.Height(max(bar.Height, headerHeight)), s.Padding(0, bar.Right+12, 0, bar.Left+12))
+				}),
+			).DragWindow().Children(func() {
+				ui.Text(p.file.Name).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(theme.C.Text), s.SingleLine(true), s.Grow(1))
+				tools(func() {
+					iconButton("open", "external-link", locales.CardOpenExternally()).OnClick(func() {
+						a.openFile(p.file)
+					})
+					iconButton("close", "x", locales.CommonClose()).OnClick(func() {
+						a.closePreview()
+					})
+				})
+			})
+			ui.Show(func() bool {
+				a.track()
+				return p.notice != ""
+			}, func() {
+				ui.Text(func() string {
+					a.track()
+					return p.notice
+				}).Style(s.FontSize(12.5), s.TextColor(theme.C.TextMuted), s.Padding(8, 16))
+			})
+			ui.Column().Key("preview-body").Style(s.Grow(1), s.Width(s.Fill)).Children(func() { a.previewBody(p) })
+		})
 	})
-	c.OnShortcut(0, ui.KeyEscape, a.closePreview)
+	ui.Shortcut(0, ui.KeyEscape, a.closePreview)
 }
 
-func (a *App) previewBody(c *ui.Context, p *filePreview) {
-	pal := theme.Of(c)
+type previewBodyKey struct {
+	failed  bool
+	loading bool
+	wv      *mygo.WebView
+	kind    string
+	path    string
+	code    *codeeditor.State
+	rowsLen int
+	mdLen   int
+}
+
+func (a *App) previewBody(p *filePreview) {
 	message := func(text string) {
-		ui.Column(c).Grow(1).Center().Gap(12).Children(func() {
-			ui.Icon(c, theme.Icon("file")).FontSize(30).TextColor(pal.ChartMuted)
-			ui.Text(c, text).TextColor(pal.TextMuted)
+		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+			ui.Icon(theme.Icon("file")).Style(s.FontSize(30), s.TextColor(theme.C.ChartMuted))
+			ui.Text(text).Style(s.TextColor(theme.C.TextMuted))
 		})
 	}
-	switch {
-	case p.failed:
-		message(locales.PreviewCannotShow())
-	case p.loading:
-		ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Size(18, 18) })
-	case p.wv != nil:
-		height := float32(0)
-		if p.kind == doc.FileAudio {
-			height = audioBarHeight
+	ui.DynamicOn(func() previewBodyKey {
+		a.track()
+		return previewBodyKey{
+			failed:  p.failed,
+			loading: p.loading,
+			wv:      p.wv,
+			kind:    p.kind,
+			path:    p.path,
+			code:    p.code,
+			rowsLen: len(p.rows),
+			mdLen:   len(p.md),
 		}
-		a.previewWeb(c, p, height)
-	case p.kind == doc.FileImage:
-		a.previewImage(c, p, message)
-	case p.kind == doc.FileMarkdown:
-		ui.Scroll(c).Grow(1).FillWidth().Padding(20, pagePadX).Children(func() {
-			markdownView(c, p.md, &p.mdo).Font(theme.PageFamily(p.md)).FontSize(15)
-		})
-	case p.kind == doc.FileTable:
-		a.previewTable(c, p)
-	case p.code != nil:
-		codeeditor.View(c, p.code).Fill()
-	}
+	}, func(k previewBodyKey) {
+		switch {
+		case k.failed:
+			message(locales.PreviewCannotShow())
+		case k.loading:
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner().Style(s.Width(18), s.Height(18)) })
+		case k.wv != nil:
+			height := float32(0)
+			if k.kind == doc.FileAudio {
+				height = audioBarHeight
+			}
+			a.previewWeb(p, height)
+		case k.kind == doc.FileImage:
+			a.previewImage(p, message)
+		case k.kind == doc.FileMarkdown:
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(20, pagePadX)).Children(func() {
+				markdownView(p.md, &p.mdo).Style(s.Font(func() string { return theme.PageFamily(p.md) }), s.FontSize(15))
+			})
+		case k.kind == doc.FileTable:
+			a.previewTable(p)
+		case k.code != nil:
+			codeeditor.View(k.code).Style(s.Width(s.Fill), s.Height(s.Fill))
+		}
+	})
 }
 
-func (a *App) previewWeb(c *ui.Context, p *filePreview, height float32) {
+func (a *App) previewWeb(p *filePreview, height float32) {
 	if height == 0 {
-		ui.WebView(c.Key("preview-web"), p.wv).Fill()
+		ui.WebView(p.wv).Key("preview-web").Style(s.Width(s.Fill), s.Height(s.Fill))
 		return
 	}
-	ui.Column(c).Grow(1).FillWidth().Center().Padding(0, pagePadX).Children(func() {
-		ui.WebView(c.Key("preview-web"), p.wv).Height(height).FillWidth().Radius(8)
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(0, pagePadX)).Children(func() {
+		ui.WebView(p.wv).Key("preview-web").Style(s.Height(height), s.Width(s.Fill), s.Radius(8))
 	})
 }
 
-func (a *App) previewImage(c *ui.Context, p *filePreview, message func(string)) {
-	bmp, failed := a.images.get(c, fileURL(p.path), previewSide)
-	switch {
-	case bmp != nil:
-		ui.Image(c, bmp).Fill().Fit(ui.Contain).Label(p.file.Name)
-	case failed:
-		message(locales.PreviewCannotShow())
-	default:
-		ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Size(18, 18) })
-	}
+type previewImageState struct {
+	bmp    ui.ImageSource
+	failed bool
 }
 
-func (a *App) previewTable(c *ui.Context, p *filePreview) {
+func (a *App) previewImage(p *filePreview, message func(string)) {
+	ui.DynamicOn(func() previewImageState {
+		bmp, failed := a.images.get(fileURL(p.path), previewSide)
+		return previewImageState{bmp: bmp, failed: failed}
+	}, func(st previewImageState) {
+		switch {
+		case st.bmp != nil:
+			ui.Image(func() ui.ImageSource { return st.bmp }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill)).Label(p.file.Name)
+		case st.failed:
+			message(locales.PreviewCannotShow())
+		default:
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner().Style(s.Width(18), s.Height(18)) })
+		}
+	})
+}
+
+type previewTableRow struct {
+	index int
+	cells []string
+}
+
+func (a *App) previewTable(p *filePreview) {
 	if len(p.rows) == 0 {
 		return
 	}
-	pal := theme.Of(c)
-	head, rows := p.rows[0], p.rows[1:]
+	head, rawRows := p.rows[0], p.rows[1:]
 	columns := make([]ui.TableColumn, 0, len(head))
 	for i, title := range head {
 		columns = append(columns, ui.TableColumn{Title: title, ID: strconv.Itoa(i), Width: 180, MinWidth: 60})
 	}
-	ui.Table(c.Key("preview-table"), &p.list, columns, len(rows), func(row, col int) {
-		if col < len(rows[row]) {
-			ui.Text(c, rows[row][col]).FontSize(13).TextColor(pal.Text).SingleLine()
+	rows := make([]previewTableRow, len(rawRows))
+	for i, r := range rawRows {
+		rows[i] = previewTableRow{index: i, cells: r}
+	}
+	ui.Table(rows, func(r previewTableRow) int { return r.index }, columns, func(r previewTableRow, col int) {
+		if col < len(r.cells) {
+			ui.Text(r.cells[col]).Style(s.FontSize(13), s.TextColor(theme.C.Text), s.SingleLine(true))
 		}
-	}).Fill().Padding(0, 16)
+	}).Key("preview-table").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 16))
 }
 
 const audioBarHeight = 54

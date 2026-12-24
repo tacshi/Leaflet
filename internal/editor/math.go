@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/caelyreth/untie/geometry"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/mathtex"
@@ -12,7 +13,7 @@ import (
 
 type mathPiece struct {
 	path  *ui.Path
-	color *ui.Color
+	color *style.Color
 }
 
 const maxMathPieces = 512
@@ -53,7 +54,7 @@ func piecesOf(f *mathtex.Formula) []mathPiece {
 		}
 		piece := mathPiece{path: path}
 		if s.Color != nil {
-			c := ui.RGBA(s.Color.R, s.Color.G, s.Color.B, float32(s.Color.A)/255)
+			c := style.RGBA(s.Color.R, s.Color.G, s.Color.B, float32(s.Color.A)/255)
 			piece.color = &c
 		}
 		out = append(out, piece)
@@ -70,14 +71,14 @@ func piecesOf(f *mathtex.Formula) []mathPiece {
 
 // PaintFormula draws a formula in ink with its left edge at x on the
 // baseline at y.
-func PaintFormula(p *ui.Painter, f *mathtex.Formula, ink ui.Color, x, y float32) {
+func PaintFormula(p *ui.Painter, f *mathtex.Formula, ink style.Color, x, y float32) {
 	paintMath(p, typeset{formula: f, ink: ink}, x, y)
 }
 
 // paintMath draws a typeset formula with its left edge at x on the
 // baseline at y.
 func paintMath(p *ui.Painter, m typeset, x, y float32) {
-	p.Transform(ui.Translation(x, y), 0, 0, func() {
+	p.Transform(ui.Translation(x, y).Around(0, 0), func() {
 		for _, piece := range piecesOf(m.formula) {
 			ink := m.ink
 			if piece.color != nil {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
@@ -31,19 +32,21 @@ type fakeHost struct {
 
 func (h *fakeHost) PageTitle(id string) string { return "Sub" }
 func (h *fakeHost) OpenPage(id string)         { h.opened = append(h.opened, id) }
-func (h *fakeHost) Image(_ *ui.Context, n *doc.Node) (ui.ImageSource, *ui.VideoPlayer, bool) {
+func (h *fakeHost) Image(n *doc.Node) (ui.ImageSource, *ui.VideoPlayer, bool) {
 	return nil, nil, h.imageFailed
 }
-func (h *fakeHost) Embed(c *ui.Context, n *doc.Node, w float32)    {}
-func (h *fakeHost) Video(c *ui.Context, n *doc.Node, w float32)    {}
-func (h *fakeHost) Card(c *ui.Context, n *doc.Node)                {}
-func (h *fakeHost) FactCard(c *ui.Context, n *doc.Node, w float32) {}
-func (h *fakeHost) Map(c *ui.Context, n *doc.Node, w float32)      {}
-func (h *fakeHost) File(c *ui.Context, n *doc.Node, w float32)     {}
-func (h *fakeHost) Recording(c *ui.Context, n *doc.Node)           {}
-func (h *fakeHost) CommentCount(string) int                        { return 0 }
-func (h *fakeHost) OpenComments(string)                            {}
-func (h *fakeHost) CommentPreview(*ui.Context, string)             {}
+func (h *fakeHost) Embed(n *doc.Node, w float32) {}
+func (h *fakeHost) Video(n *doc.Node, w float32) {
+	ui.Box().Style(style.Width(w), style.Height(60)).OnPointerMove(func(float32, float32) {})
+}
+func (h *fakeHost) Card(n *doc.Node)                {}
+func (h *fakeHost) FactCard(n *doc.Node, w float32) {}
+func (h *fakeHost) Map(n *doc.Node, w float32)      {}
+func (h *fakeHost) File(n *doc.Node, w float32)     {}
+func (h *fakeHost) Recording(n *doc.Node)           {}
+func (h *fakeHost) CommentCount(string) int         { return 0 }
+func (h *fakeHost) OpenComments(string)             {}
+func (h *fakeHost) CommentPreview(string)           {}
 func (h *fakeHost) SlashItems(q string) []MenuItem {
 	if h.slash != nil {
 		return h.slash
@@ -56,7 +59,7 @@ func (h *fakeHost) Comment(id, quote string)          {}
 func (h *fakeHost) AskAgent(id, quote string)         {}
 func (h *fakeHost) EditBlock(id string)               { h.edited = append(h.edited, id) }
 func (h *fakeHost) VideoMenu(m *ui.Menu, n *doc.Node) { m.Item("Video item for " + n.ID) }
-func (h *fakeHost) FileMenu(_ *ui.Context, m *ui.Menu, n *doc.Node) {
+func (h *fakeHost) FileMenu(m *ui.Menu, n *doc.Node) {
 	m.Item("File item for " + n.ID)
 }
 func (h *fakeHost) OpenBlock(page, id string, at int) {
@@ -76,14 +79,39 @@ type follow struct {
 	done func(string)
 }
 
+func newTester(t testing.TB, view func(), w, h float32) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTester(view, w, h)
+	t.Cleanup(func() {
+		t.Helper()
+		if got := tt.Untracked(); len(got) != 0 {
+			t.Errorf("untracked reads: %v", got)
+		}
+		if got := tt.OwnedWrites(); len(got) != 0 {
+			t.Errorf("owned writes: %v", got)
+		}
+		if got := tt.StoreWrites(); len(got) != 0 {
+			t.Errorf("store writes: %v", got)
+		}
+		if got := tt.StaticEffects(); len(got) != 0 {
+			t.Errorf("static effects: %v", got)
+		}
+		if got := tt.DisposedMemos(); len(got) != 0 {
+			t.Errorf("disposed memos: %v", got)
+		}
+		tt.Close()
+	})
+	return tt
+}
+
 func setup(t *testing.T) (*Editor, *ui.Tester, *fakeHost) {
 	t.Helper()
 	freshClipboard(t)
 	host := &fakeHost{}
 	e := New(doc.Empty(), host)
 	e.SetWidth(500)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { e.View(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { e.View() })
 	}, 600, 400)
 	if err := tt.Click("Page"); err != nil {
 		t.Fatal(err)
@@ -205,7 +233,7 @@ func TestSlashMenu(t *testing.T) {
 func longMenu(t *testing.T) (*Editor, *ui.Tester) {
 	t.Helper()
 	e, tt, host := setup(t)
-	tt.SetSize(900, 900)
+	tt.Resize(900, 900)
 	for i := range 20 {
 		group := "First"
 		if i >= 12 {
@@ -232,7 +260,7 @@ func TestMenuKeysShowTheChoice(t *testing.T) {
 func TestMenuScrollsByWheel(t *testing.T) {
 	e, tt := longMenu(t)
 	was, _ := tt.Find("Item 2")
-	tt.Scroll(was.X+10, was.Y, 0, 200)
+	tt.Scroll(ui.Point{X: was.X + 10, Y: was.Y}, 0, 200)
 	tt.Frame()
 	if now, _ := tt.Find("Item 2"); now.H != 0 && now.Y > was.Y-150 {
 		t.Errorf("Item 2 from %+v to %+v: the menu went back to the choice", was, now)
@@ -337,7 +365,7 @@ func TestClickImageThenDelete(t *testing.T) {
 			box = boxOf(e, n.ID)
 		}
 	}
-	tt.ClickAt(box.X+box.W/2, box.Y+box.H/2)
+	tt.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	tt.Key(0, ui.KeyBackspace)
 	for _, n := range e.units() {
 		if n.Type == "divider" {
@@ -581,7 +609,7 @@ func TestCtrlKeysOffTheMac(t *testing.T) {
 	e, tt, _ := setup(t)
 	press := func(mods ui.Modifiers, key ui.Key) {
 		if runtime.GOOS == "darwin" {
-			e.key(ctrlKeys(ui.InputEvent{Kind: ui.InputKeyDown, Key: key, Mods: mods}))
+			e.key(ctrlKeys(ui.KeyEvent{Key: key, Mods: mods}))
 			tt.Frame()
 			return
 		}
@@ -827,7 +855,7 @@ func TestTableCellsTabAndEnter(t *testing.T) {
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{table, after} })
 	tt.Frame()
 	box := boxOf(e, table.ID)
-	tt.ClickAt(box.X+20, box.Y+box.H*0.75)
+	tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H*0.75})
 	tt.Frame()
 	if e.cellEdit != cellKey(table.ID, 1, 0) {
 		t.Fatalf("editing %q", e.cellEdit)
@@ -862,7 +890,7 @@ func TestTableWithAHugeSize(t *testing.T) {
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{table} })
 	tt.Frame()
 	box := boxOf(e, table.ID)
-	tt.ClickAt(box.X+20, box.Y+box.H*0.75)
+	tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H*0.75})
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
@@ -883,7 +911,7 @@ func TestTableCellKeepsMarkdownAsTyped(t *testing.T) {
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{table} })
 	tt.Frame()
 	box := boxOf(e, table.ID)
-	tt.ClickAt(box.X+20, box.Y+box.H*0.75)
+	tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H*0.75})
 	tt.Frame()
 	for _, r := range "[Go](https://go.dev) and **this**" {
 		tt.Type(string(r))
@@ -914,7 +942,7 @@ func TestEditMedia(t *testing.T) {
 	}
 	for id, item := range map[string]string{"img": "Edit link", "vid": "Edit link", "up": "Replace image…"} {
 		r := boxOf(e, id)
-		tt.RightClickAt(r.X+20, r.Y+r.H/2)
+		tt.RightClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H/2})
 		tt.Frame()
 		if tt.HasText("Edit link") && tt.HasText("Replace image…") {
 			t.Errorf("%s offers both: %v", id, tt.Texts())
@@ -928,16 +956,59 @@ func TestEditMedia(t *testing.T) {
 		t.Errorf("edited %v", host.edited)
 	}
 	r := boxOf(e, "p")
-	tt.RightClickAt(r.X+5, r.Y+r.H/2)
+	tt.RightClickAt(ui.Point{X: r.X + 5, Y: r.Y + r.H/2})
 	tt.Frame()
 	if !tt.HasText("Copy link to block") || tt.HasText("Edit link") || tt.HasText("Replace image…") {
 		t.Errorf("a paragraph's menu: %v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	host.imageFailed = true
+	e.Refresh()
 	tt.Frame()
 	if _, ok := tt.Find("Couldn't load image"); !ok {
 		t.Error("the image does not say it failed")
+	}
+}
+
+func TestContextMenuTargetsPressedOrFocusedBlock(t *testing.T) {
+	e, tt, host := setup(t)
+	img := &doc.Node{ID: "img", Type: "image", Data: map[string]any{"url": "https://example.com/a.png"}}
+	video := &doc.Node{ID: "vid", Type: "video", Data: map[string]any{"url": "https://youtu.be/dQw4w9WgXcQ"}}
+	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{para("p", "hello"), img, video} })
+	tt.Frame()
+
+	// Click paragraph p first, then right-click video (whose inner OnPointerMove
+	// stops pointer-move bubbling to root): OnMenuPress must still target video.
+	pr := boxOf(e, "p")
+	tt.ClickAt(ui.Point{X: pr.X + 8, Y: pr.Y + pr.H/2})
+	vr := boxOf(e, "vid")
+	tt.RightClickAt(ui.Point{X: vr.X + 20, Y: vr.Y + vr.H/2})
+	tt.Frame()
+	if !tt.HasText("Video item for vid") || !tt.HasText("Edit link") {
+		t.Fatalf("video menu missing expected items: %v", tt.Texts())
+	}
+	if err := chooseDrawn(tt, "Edit link"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(host.edited, []string{"vid"}) {
+		t.Fatalf("edited %v, want [vid]", host.edited)
+	}
+
+	// Hovering over img while focus is on p and pressing KeyContextMenu must target p, not img.
+	e.PlaceCaret("p", 2)
+	tt.Frame()
+	ir := boxOf(e, "img")
+	tt.MoveTo(ui.Point{X: ir.X + 20, Y: ir.Y + ir.H/2})
+	tt.Key(0, ui.KeyContextMenu)
+	tt.Frame()
+	if tt.HasText("Edit link") {
+		t.Fatalf("keyboard context menu targeted hovered image instead of focused paragraph: %v", tt.Texts())
+	}
+	if err := chooseDrawn(tt, "Copy link to block"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.Clipboard(); got != doc.BlockLink("this", "p") {
+		t.Errorf("copied block link %q, want %q", got, doc.BlockLink("this", "p"))
 	}
 }
 
@@ -988,13 +1059,13 @@ func TestFontsChangeLayout(t *testing.T) {
 	tt.Frame()
 	n := e.units()[0]
 	before := e.layoutOf(n)
-	if before == nil || before.font.Family != theme.PageFont {
+	if before == nil || before.font.family != theme.PageFont {
 		t.Fatalf("layout before = %+v", before)
 	}
 	theme.SetFonts("Georgia", "Hiragino Sans GB", "", "Menlo")
 	tt.Frame()
 	after := e.layoutOf(n)
-	if after == before || after.font.Family != "Georgia, Hiragino Sans GB" {
+	if after == before || after.font.family != "Georgia, Hiragino Sans GB" {
 		t.Fatalf("layout after = %+v, same %v", after.font, after == before)
 	}
 }
@@ -1092,8 +1163,8 @@ func TestFrameWithSelectionIsLinear(t *testing.T) {
 		}
 		e := New(doc.FromBlocks(kids), &fakeHost{})
 		e.SetWidth(500)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(20).Children(func() { e.View(c) })
+		tt := newTester(t, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { e.View() })
 		}, 600, 400)
 		e.Select(Pos{kids[1].ID, 0}, Pos{kids[n-2].ID, 2})
 		tt.Frame()
@@ -1243,14 +1314,14 @@ func TestCopyPlainText(t *testing.T) {
 }
 
 func TestCaretIsAsTallAsItsText(t *testing.T) {
-	font := ui.Font{Size: 16, LineHeight: 1.8}
-	l := ui.ShapeRichText([]ui.Span{{Text: "也就是「波形」：", Size: font.Size}}, font, 400)
-	line, cr := l.Lines()[0], textCaret(l, ui.TextCaretPosition{Index: 3})
-	if cr.H >= line.Rect.H || cr.Y <= line.Rect.Y || cr.Y+cr.H >= line.Rect.Y+line.Rect.H {
-		t.Errorf("caret %+v fills its line %+v", cr, line.Rect)
+	font := textFont{size: 16, lineHeight: 1.8}
+	l := ui.ShapeRichText([]ui.Span{{Text: "也就是「波形」：", Style: style.FontSize(font.size)}}, font.attr(), 400)
+	line, cr := l.Lines[0], textCaret(l, ui.TextCaretPosition{Index: 3})
+	if cr.H >= line.Height || cr.Y <= line.Y || cr.Y+cr.H >= line.Y+line.Height {
+		t.Errorf("caret %+v fills its line %+v", cr, line)
 	}
-	if cr.H < font.Size {
-		t.Errorf("caret %+v shorter than the text, %v", cr, font.Size)
+	if cr.H < font.size {
+		t.Errorf("caret %+v shorter than the text, %v", cr, font.size)
 	}
 }
 
@@ -1263,7 +1334,7 @@ func TestClickEndsComposition(t *testing.T) {
 	tt.Frame()
 	first := e.Content.Children[0]
 	r := boxOf(e, first.ID)
-	tt.ClickAt(r.X+1, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 1, Y: r.Y + r.H/2})
 	if e.marked {
 		t.Fatal("the click kept the composition")
 	}
@@ -1330,7 +1401,8 @@ func TestCmdClickOpensOnlyWebLinks(t *testing.T) {
 	tt.Frame()
 	for _, n := range blocks {
 		r := boxOf(e, n.ID)
-		tt.ClickAtWith(ui.Cmd, r.X+10, r.Y+r.H/2)
+		tt.Press(ui.Point{X: r.X + 10, Y: r.Y + r.H/2}, ui.Cmd)
+		tt.Release(ui.Point{X: r.X + 10, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 	if got := tt.OpenedURLs(); !slices.Equal(got, []string{"https://x.dev", "mailto:a@b.c"}) {
@@ -1356,7 +1428,7 @@ func TestClickOpensLinks(t *testing.T) {
 	e, tt, host := setup(t)
 	boxes := linkBlocks(e, tt, "https://x.dev", doc.PageLink("p1"), "file:///tmp/run.command")
 	for _, r := range boxes {
-		tt.ClickAt(r.X+10, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + 10, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 	if got := tt.OpenedURLs(); !slices.Equal(got, []string{"https://x.dev"}) {
@@ -1373,9 +1445,9 @@ func TestClickOpensLinks(t *testing.T) {
 func TestDragFromALinkSelects(t *testing.T) {
 	e, tt, _ := setup(t)
 	r := linkBlocks(e, tt, "https://x.dev")[0]
-	tt.Press(r.X+4, r.Y+r.H/2)
-	tt.Move(r.X+60, r.Y+r.H/2)
-	tt.Release(r.X+60, r.Y+r.H/2)
+	tt.Press(ui.Point{X: r.X + 4, Y: r.Y + r.H/2}, 0)
+	tt.MoveTo(ui.Point{X: r.X + 60, Y: r.Y + r.H/2})
+	tt.Release(ui.Point{X: r.X + 60, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got := tt.OpenedURLs(); len(got) > 0 {
 		t.Errorf("opened %q", got)
@@ -1390,7 +1462,7 @@ func TestModClickLinks(t *testing.T) {
 	e.ModClickLinks = true
 	boxes := linkBlocks(e, tt, "https://x.dev", doc.PageLink("p1"), "https://y.dev", doc.PageLink("p2"))
 	for _, r := range boxes[:2] {
-		tt.ClickAt(r.X+10, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + 10, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 	if got := tt.OpenedURLs(); len(got) > 0 || len(host.opened) > 0 {
@@ -1400,7 +1472,8 @@ func TestModClickLinks(t *testing.T) {
 		t.Errorf("caret at %v", e.focus)
 	}
 	for _, r := range boxes[2:] {
-		tt.ClickAtWith(ui.Cmd, r.X+10, r.Y+r.H/2)
+		tt.Press(ui.Point{X: r.X + 10, Y: r.Y + r.H/2}, ui.Cmd)
+		tt.Release(ui.Point{X: r.X + 10, Y: r.Y + r.H/2})
 		tt.Frame()
 	}
 	if got := tt.OpenedURLs(); !slices.Equal(got, []string{"https://y.dev"}) || !slices.Equal(host.opened, []string{"p2"}) {
@@ -1408,7 +1481,7 @@ func TestModClickLinks(t *testing.T) {
 	}
 	e.ReadOnly = true
 	tt.Frame()
-	tt.ClickAt(boxes[0].X+10, boxes[0].Y+boxes[0].H/2)
+	tt.ClickAt(ui.Point{X: boxes[0].X + 10, Y: boxes[0].Y + boxes[0].H/2})
 	tt.Frame()
 	if got := tt.OpenedURLs(); !slices.Equal(got, []string{"https://y.dev", "https://x.dev"}) {
 		t.Errorf("a click on a page that can't be edited opened %q", got)
@@ -1508,7 +1581,7 @@ func TestCopyAndCutABlockSelectedWhole(t *testing.T) {
 	tt.Frame()
 	div := e.units()[1]
 	r := boxOf(e, div.ID)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	if e.Caret() != (Pos{div.ID, 0}) {
 		t.Fatalf("caret %v", e.Caret())
 	}
@@ -1696,9 +1769,9 @@ func TestTypingKeepsTheCaretOfATallBlockInView(t *testing.T) {
 	freshClipboard(t)
 	e := New(doc.Empty(), &fakeHost{})
 	e.SetWidth(500)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(20).Children(func() { e.View(c) })
+	tt := newTester(t, func() {
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(20)).Children(func() { e.View() })
 		})
 	}, 600, 400)
 	var lines []string
@@ -1708,9 +1781,8 @@ func TestTypingKeepsTheCaretOfATallBlockInView(t *testing.T) {
 	code := doc.CodeNode(strings.Join(lines, "\n"), "")
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{newText("paragraph", doc.Delta{{Text: "intro"}}), code} })
 	tt.Frame()
-	if err := tt.Click("Page"); err != nil {
-		t.Fatal(err)
-	}
+	e.Focus()
+	tt.Frame()
 	e.PlaceCaret(code.ID, -1)
 	tt.Frame()
 	tt.Type("x")
@@ -1727,7 +1799,7 @@ func TestColoredTableCell(t *testing.T) {
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{table} })
 	tt.Frame()
 	box := boxOf(e, table.ID)
-	tt.ClickAt(box.X+20, box.Y+box.H*0.75)
+	tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H*0.75})
 	tt.Frame()
 	if want := `<span style="color:#ef4444ff">Blocked</span> item`; e.cellEdit != cellKey(table.ID, 1, 0) || e.cellText != want {
 		t.Fatalf("editing %q: %q", e.cellEdit, e.cellText)
@@ -1749,7 +1821,7 @@ func TestTableCellKeepsAFormulaInItalics(t *testing.T) {
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{table} })
 	tt.Frame()
 	box := boxOf(e, table.ID)
-	tt.ClickAt(box.X+20, box.Y+box.H*0.75)
+	tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H*0.75})
 	tt.Frame()
 	if want := "*convolve $f*g$*"; e.cellText != want {
 		t.Fatalf("editing %q, want %q", e.cellText, want)
@@ -1766,9 +1838,9 @@ func spacePage(t *testing.T, readOnly bool) (*Editor, *ui.Tester, *ui.ScrollStat
 	t.Helper()
 	e := New(doc.Empty(), &fakeHost{})
 	e.SetWidth(440)
-	var scroll ui.ScrollState
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Scroll(c).TrackScroll(&scroll).Fill().Children(func() { e.View(c) })
+	scroll := ui.NewScrollState()
+	tt := newTester(t, func() {
+		ui.ScrollView().TrackScroll(scroll).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { e.View() })
 	}, 600, 400)
 	if err := tt.Click("Page"); err != nil {
 		t.Fatal(err)
@@ -1791,18 +1863,19 @@ func spacePage(t *testing.T, readOnly bool) (*Editor, *ui.Tester, *ui.ScrollStat
 	if !ok {
 		t.Fatal("no caret")
 	}
-	scroll.Y += cr.Y - 150
+	scroll.ScrollTo(0, scroll.Y()+cr.Y-150)
 	tt.Frame()
 	e.ReadOnly = readOnly
 	tt.Frame()
-	return e, tt, &scroll, mid
+	return e, tt, scroll, mid
 }
 
 func TestSpaceTypedLeavesThePageWhereItIs(t *testing.T) {
 	for _, mods := range []ui.Modifiers{0, ui.Shift} {
 		e, tt, scroll, mid := spacePage(t, false)
-		before := scroll.Y
-		tt.TypeKey(mods, ui.KeySpace, " ")
+		before := scroll.Y()
+		tt.Key(mods, ui.KeySpace)
+		tt.Type(" ")
 		tt.Frame()
 		if got := mid.Delta().Plain(); got != "Line  30" {
 			t.Fatalf("mods %v: text = %q", mods, got)
@@ -1810,27 +1883,27 @@ func TestSpaceTypedLeavesThePageWhereItIs(t *testing.T) {
 		if !e.focused {
 			t.Fatalf("mods %v: the editor lost the focus", mods)
 		}
-		if scroll.Y != before {
-			t.Errorf("mods %v: scrolled from %v to %v", mods, before, scroll.Y)
+		if scroll.Y() != before {
+			t.Errorf("mods %v: scrolled from %v to %v", mods, before, scroll.Y())
 		}
 	}
 }
 
 func TestSpacePagesAPageThatCannotBeTypedIn(t *testing.T) {
 	_, tt, scroll, _ := spacePage(t, true)
-	before := scroll.Y
+	before := scroll.Y()
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if scroll.Y <= before {
-		t.Errorf("stayed at %v, from %v", scroll.Y, before)
+	if scroll.Y() <= before {
+		t.Errorf("stayed at %v, from %v", scroll.Y(), before)
 	}
 }
 
 func TestReadOnlyTextWrapsPretty(t *testing.T) {
 	var pal *theme.Palette
-	ui.NewTester(func(c *ui.Context) { pal = theme.Of(c) }, 10, 10).Frame()
+	newTester(t, func() { pal = theme.Peek() }, 10, 10).Frame()
 	wrapped := func(e *Editor, n *doc.Node) (lines, last int) {
-		ls := e.layout(n, pal).layout.Lines()
+		ls := e.layout(n, pal).layout.Lines
 		end := ls[len(ls)-1]
 		return len(ls), len(strings.Fields(n.Delta().Plain()[end.Start:end.End]))
 	}
@@ -1854,4 +1927,42 @@ func TestReadOnlyTextWrapsPretty(t *testing.T) {
 		return
 	}
 	t.Fatal("no length left a word alone on its last line")
+}
+
+func TestEditorReactiveInvariants(t *testing.T) {
+	freshClipboard(t)
+	host := &fakeHost{}
+	e := New(doc.Empty(), host)
+	e.SetWidth(500)
+	tt := newTester(t, func() {
+		theme.Apply()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { e.View() })
+	}, 600, 500)
+	if err := tt.Click("Page"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("# Heading")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("[] Task")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("```go")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("x := 1")
+	tt.Key(ui.Cmd, ui.KeyA)
+	theme.Look(true, "forest")
+	tt.Frame()
+	theme.Look(false, "")
+	tt.Frame()
+
+	remakesBefore := len(tt.Remakes())
+	statsBefore := tt.Stats()
+	tt.Frame()
+	for _, r := range tt.Remakes()[remakesBefore:] {
+		if r.Remade() {
+			t.Errorf("idle frame remade %s (%d nodes, %s)", r.At, r.Made, r.Cause)
+		}
+	}
+	if got := tt.Stats().Made - statsBefore.Made; got != 0 {
+		t.Errorf("idle frame made %d nodes", got)
+	}
 }

@@ -26,7 +26,7 @@ func TestBinShowsRestoresAndDeletesForever(t *testing.T) {
 	a.reloadAll()
 	subscribe(a)
 	a.openBin()
-	tt := ui.NewTester(a.main, 1100, 700)
+	tt := newTester(t, a.main, 1100, 700)
 	tt.Frame()
 	for _, want := range []string{binName(), "Keep me", "Drop me", locales.BinChoose()} {
 		if !tt.HasText(want) {
@@ -135,7 +135,7 @@ func TestBinThatCannotBeReadKeepsItsList(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openBin()
-	tt := ui.NewTester(a.binView, 1100, 700)
+	tt := newTester(t, a.binView, 1100, 700)
 	tt.Frame()
 	if !tt.HasText("Still here") {
 		t.Fatalf("not listed: %v", tt.Texts())
@@ -173,9 +173,10 @@ func TestTheTrashButtonClosesTheTrash(t *testing.T) {
 	a.route = Route{Kind: "page", ID: p.ID}
 	a.loadPage(p.ID)
 	a.router = ui.NewRouter(a.route.path())
-	a.router.Transition = ui.TransitionNone
+	a.router.Transition = ui.PageNone
+	a.router.MaxKeepAlive = -1
 	a.routerAt = a.router.Path()
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	clickBin := func() {
 		t.Helper()
@@ -183,7 +184,7 @@ func TestTheTrashButtonClosesTheTrash(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %s button", binName())
 		}
-		tt.ClickAt(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: b.Bounds.X + b.Bounds.W/2, Y: b.Bounds.Y + b.Bounds.H/2})
 		tt.Frame()
 	}
 	for _, want := range []Route{{Kind: "bin"}, {Kind: "page", ID: p.ID}, {Kind: "bin"}} {
@@ -193,7 +194,7 @@ func TestTheTrashButtonClosesTheTrash(t *testing.T) {
 		}
 	}
 
-	a.router = ui.NewRouter(a.route.path())
+	a.router.Reset(a.route.path())
 	a.routerAt = a.router.Path()
 	clickBin()
 	if a.route != (Route{Kind: "home"}) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -121,9 +122,9 @@ func TestEmbedViewKeysNameOneBlockEach(t *testing.T) {
 
 func TestEmbedViewNotMadeSaysWhy(t *testing.T) {
 	a := &App{embeds: map[string]*mygo.WebView{}, embedFailed: map[string]string{"e1": "no WebView2"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			a.sandbox(c, "e1", embedInput{src: "<p>hi</p>", kind: "embed"}, func() string { return "<p>hi</p>" }, 400, nil, 200)
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			a.sandbox("e1", embedInput{src: "<p>hi</p>", kind: "embed"}, func() string { return "<p>hi</p>" }, 400, nil, 200)
 		})
 	}, 500, 300)
 	tt.Frame()
@@ -143,7 +144,7 @@ func TestEmbedDialogSaysWhatIsWrong(t *testing.T) {
 	blocks := len(a.page.editor.Content.Children)
 	a.dialogs.openEmbed()
 	a.dialogs.embedHTML = "  "
-	tt := ui.NewTester(a.embedDialog, 800, 600)
+	tt := newTester(t, a.embedDialog, 800, 600)
 	tt.Frame()
 	_ = tt.Click(locales.DialogInsert())
 	tt.Frame()
@@ -151,6 +152,7 @@ func TestEmbedDialogSaysWhatIsWrong(t *testing.T) {
 		t.Fatal("an embed with no HTML was inserted")
 	}
 	a.dialogs.embedHTML = strings.Repeat("<p>long</p>", 20_000)
+	a.touch()
 	tt.Frame()
 	if err := tt.Click(locales.DialogInsert()); err != nil {
 		t.Fatal(err)
@@ -168,31 +170,42 @@ func TestEmbedDialogSaysWhatIsWrong(t *testing.T) {
 
 func TestEmbedScrollsOnlyUnderThePointer(t *testing.T) {
 	ps := &pageState{}
-	ps.scroll.MaxY = 10_000
 	a := &App{page: ps, embeds: map[string]*mygo.WebView{"e1": {}, "e2": {}}}
+	tt := newTester(t, func() {
+		a.mountUI()
+		a.scrollByEmbeds(ps)
+		ui.ScrollView().TrackScroll(ps.scrollState()).Style(style.Width(200), style.Height(200)).Children(func() {
+			ui.Box().Style(style.Width(200), style.Height(10_200))
+		})
+	}, 200, 200)
+	tt.Frame()
 	s := &embedScroll{a: a}
 	s.Scroll("e1", 300)
-	a.scrollByEmbeds(ps)
-	if ps.scroll.Y != 0 {
-		t.Errorf("an embed not under the pointer scrolled the page to %v", ps.scroll.Y)
+	a.touch()
+	tt.Frame()
+	if y := ps.scrollState().Y(); y != 0 {
+		t.Errorf("an embed not under the pointer scrolled the page to %v", y)
 	}
 	a.embedOver = "e1"
 	s.Scroll("e2", 300)
 	for range 100 {
 		s.Scroll("e1", 1e6)
 	}
-	a.scrollByEmbeds(ps)
-	if ps.scroll.Y != maxEmbedWheel {
-		t.Errorf("a frame scrolled the page to %v, want %v", ps.scroll.Y, float32(maxEmbedWheel))
+	a.touch()
+	tt.Frame()
+	if y := ps.scrollState().Y(); y != maxEmbedWheel {
+		t.Errorf("a frame scrolled the page to %v, want %v", y, float32(maxEmbedWheel))
 	}
-	a.scrollByEmbeds(ps)
-	if ps.scroll.Y != maxEmbedWheel {
-		t.Errorf("the wheel passed on scrolled the page again, to %v", ps.scroll.Y)
+	a.touch()
+	tt.Frame()
+	if y := ps.scrollState().Y(); y != maxEmbedWheel {
+		t.Errorf("the wheel passed on scrolled the page again, to %v", y)
 	}
 	s.Scroll("e1", -50)
-	a.scrollByEmbeds(ps)
-	if ps.scroll.Y != maxEmbedWheel-50 {
-		t.Errorf("the page at %v, want %v", ps.scroll.Y, float32(maxEmbedWheel-50))
+	a.touch()
+	tt.Frame()
+	if y := ps.scrollState().Y(); y != maxEmbedWheel-50 {
+		t.Errorf("the page at %v, want %v", y, float32(maxEmbedWheel-50))
 	}
 }
 
@@ -211,7 +224,9 @@ func TestEmbedViewsNearTheWindow(t *testing.T) {
 		{ui.Rect{}, false, false},
 	} {
 		var near, far bool
-		ui.NewTester(func(c *ui.Context) { near, far = embedNear(c, tc.r) }, 500, 400).Frame()
+		newTester(t, func() {
+			ui.AfterFrame(func() { near, far = embedNear(tc.r) })
+		}, 500, 400).Frame()
 		if near != tc.near || far != tc.far {
 			t.Errorf("%v: near %v, far %v; want %v, %v", tc.r, near, far, tc.near, tc.far)
 		}
@@ -219,7 +234,7 @@ func TestEmbedViewsNearTheWindow(t *testing.T) {
 }
 
 func TestEmbedViewsTakeWebRTCFromEveryFrame(t *testing.T) {
-	o := embedViewOptions(ui.RGBA(1, 2, 3, 1), true)
+	o := embedViewOptions(style.RGBA(1, 2, 3, 1), true)
 	if o.Page.PreloadScript != rendered.NoRTC || !o.Page.PreloadAllFrames || !o.ScrollToContainer || o.BackgroundColor != "#010203" {
 		t.Errorf("options %+v", o)
 	}
@@ -241,7 +256,7 @@ func TestDefaultEmbedTitleShowsInTheAppsLanguage(t *testing.T) {
 		t.Errorf("a title of its own shows as %q", got)
 	}
 	n := embed(locales.In("ja").DialogEmbedTitle())
-	tt := ui.NewTester(func(c *ui.Context) { watchHost{&App{}}.Embed(c, n, 300) }, 400, 200)
+	tt := newTester(t, func() { watchHost{&App{}}.Embed(n, 300) }, 400, 200)
 	tt.Frame()
 	if !tt.HasText(locales.DialogEmbedTitle()) || tt.HasText(n.Str("title")) {
 		t.Errorf("the corner window shows %v", tt.Texts())

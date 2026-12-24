@@ -3,6 +3,7 @@ package editor
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -10,14 +11,14 @@ import (
 	"leaflet/locales"
 )
 
-func hexColor(s string) ui.Color {
+func hexColor(s string) style.Color {
 	if !doc.ValidColor(s) {
-		return ui.Color{}
+		return style.Color{}
 	}
-	return ui.Hex(s)
+	return style.Hex(s)
 }
 
-func colorHex(c ui.Color) string {
+func colorHex(c style.Color) string {
 	switch c.A {
 	case 0:
 		return ""
@@ -88,14 +89,14 @@ var colors = []struct {
 	{"gray", "#71717a", "#a1a1aa", locales.EditorColorGray},
 }
 
-func textColor(hex string, pal *theme.Palette) ui.Color {
+func textColor(hex string, pal *theme.Palette) style.Color {
 	c := hexColor(hex)
 	if !pal.Dark || c.A == 0 {
 		return c
 	}
 	for _, col := range colors {
-		if light := ui.Hex(col.hex); light.R == c.R && light.G == c.G && light.B == c.B {
-			return ui.Hex(col.dark).Alpha(float32(c.A) / 255)
+		if light := style.Hex(col.hex); light.R == c.R && light.G == c.G && light.B == c.B {
+			return style.Hex(col.dark).Alpha(float32(c.A) / 255)
 		}
 	}
 	return c
@@ -103,49 +104,103 @@ func textColor(hex string, pal *theme.Palette) ui.Color {
 
 const highlightAlpha = "40"
 
-func (e *Editor) colorButton(c *ui.Context, pal *theme.Palette) {
-	attrs := e.selectionAttrs()
-	b := ui.Button(c.Key("color"), "").Label(locales.EditorColor()).Tooltip(locales.EditorColor()).KeepFocus()
+func (e *Editor) colorButton() {
+	b := ui.Button("").Key("color").Label(locales.EditorColor()).Tooltip(locales.EditorColor()).KeepFocus()
 	b.Children(func() {
-		dot := ui.Box(c).Size(12, 12).Radius(999).Background(pal.Text)
-		if attrs.Color != "" {
-			dot.Background(textColor(attrs.Color, pal))
-		}
-		if attrs.Background != "" {
-			dot.Border(2, hexColor(attrs.Background).Alpha(1))
-		}
+		ui.Box().Style(
+			style.Width(12), style.Height(12), style.Radius(999),
+			style.Background(func() style.Color {
+				e.overlaySig.Get()
+				e.revSig.Get()
+				pal := theme.Of()
+				if col := e.selectionAttrs().Color; col != "" {
+					return textColor(col, pal)
+				}
+				return pal.Text
+			}),
+			style.BorderWidth(func() float32 {
+				e.overlaySig.Get()
+				e.revSig.Get()
+				if e.selectionAttrs().Background != "" {
+					return 2
+				}
+				return 0
+			}),
+			style.BorderColor(func() style.Color {
+				e.overlaySig.Get()
+				e.revSig.Get()
+				if bg := e.selectionAttrs().Background; bg != "" {
+					return hexColor(bg).Alpha(1)
+				}
+				return style.Transparent
+			}),
+		)
 	})
-	if b.Clicked() {
-		e.colorOpen = !e.colorOpen
-	}
-	ui.Popover(c, b, &e.colorOpen, func() {
-		ui.Column(c).Gap(6).Children(func() {
-			e.colorDots(c, pal, "text", locales.EditorColorText(), locales.EditorNoTextColor(), attrs.Color, "", textColor, e.SetColor)
-			e.colorDots(c, pal, "highlight", locales.EditorColorHighlight(), locales.EditorNoHighlight(), attrs.Background, highlightAlpha,
-				func(hex string, _ *theme.Palette) ui.Color { return hexColor(hex) }, e.SetHighlight)
+	b.OnClick(func() {
+		e.colorOpenSig.Set(!e.colorOpenSig.Peek())
+	})
+	ui.Popover(b, e.colorOpenSig, func(_ ui.Element) {
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			e.colorDots("text", locales.EditorColorText(), locales.EditorNoTextColor(),
+				func() string { e.overlaySig.Get(); e.revSig.Get(); return e.selectionAttrs().Color },
+				"", textColor, e.SetColor)
+			e.colorDots("highlight", locales.EditorColorHighlight(), locales.EditorNoHighlight(),
+				func() string { e.overlaySig.Get(); e.revSig.Get(); return e.selectionAttrs().Background },
+				highlightAlpha,
+				func(hex string, _ *theme.Palette) style.Color { return hexColor(hex) }, e.SetHighlight)
 		})
 	})
 }
 
-func (e *Editor) colorDots(c *ui.Context, pal *theme.Palette, key, label, none, value, alpha string,
-	show func(string, *theme.Palette) ui.Color, set func(string)) {
-	ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(pal.TextMuted)
-	ui.Row(c.Key("dots:" + key)).Gap(6).Children(func() {
+func (e *Editor) colorDots(key, label, none string, value func() string, alpha string,
+	show func(string, *theme.Palette) style.Color, set func(string)) {
+	ui.Text(label).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(theme.C.TextMuted))
+	ui.Row().Key("dots:" + key).Style(style.Gap(6)).Children(func() {
 		dot := func(key, name, hex string) {
-			d := ui.ButtonBase(c.Key(key)).Size(18, 18).Radius(999).KeepFocus().Label(name).Tooltip(name)
+			selected := func() bool {
+				v := value()
+				return v == hex || hexColor(v) == hexColor(hex) && hex != ""
+			}
+			attrs := []style.Attr{
+				style.Width(18), style.Height(18), style.Radius(999),
+			}
 			if hex == "" {
-				d.Border(1.5, pal.Border)
+				attrs = append(attrs,
+					style.BorderWidth(func() float32 {
+						if selected() {
+							return 2
+						}
+						return 1.5
+					}),
+					style.BorderColor(func() style.Color {
+						if selected() {
+							return theme.Of().Text
+						}
+						return theme.Of().Border
+					}),
+				)
 			} else {
-				d.Background(show(hex, pal))
+				attrs = append(attrs,
+					style.Background(func() style.Color { return show(hex, theme.Of()) }),
+					style.BorderWidth(func() float32 {
+						if selected() {
+							return 2
+						}
+						return 0
+					}),
+					style.BorderColor(func() style.Color {
+						if selected() {
+							return theme.Of().Text
+						}
+						return style.Transparent
+					}),
+					style.Hover(style.BorderWidth(2), style.BorderColor(style.Palette.Border)),
+				)
 			}
-			if value == hex || hexColor(value) == hexColor(hex) && hex != "" {
-				d.Border(2, pal.Text)
-			} else if d.Hovered() && hex != "" {
-				d.Border(2, pal.Border)
-			}
-			if d.Clicked() {
+			d := ui.ButtonBase().Key(key).Style(attrs...).KeepFocus().Label(name).Tooltip(name)
+			d.OnClick(func() {
 				set(hex)
-			}
+			})
 		}
 		dot("none", none, "")
 		for _, col := range colors {

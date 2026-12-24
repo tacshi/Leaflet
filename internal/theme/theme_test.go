@@ -1,6 +1,66 @@
 package theme
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestApplyFollowsSystemDarkSepiaAndAccent(t *testing.T) {
+	t.Cleanup(func() { Look(false, "") })
+	Look(false, "Indigo")
+	var got *Palette
+	tt := ui.NewTester(func() {
+		Apply()
+		ui.Box().Style(style.Background(C.Surface)).Children(func() {
+			ui.Text(func() string {
+				got = Of()
+				return "ok"
+			})
+		})
+	}, 200, 100)
+	t.Cleanup(func() {
+		if u := tt.Untracked(); len(u) != 0 {
+			t.Errorf("untracked reads: %v", u)
+		}
+		if w := tt.OwnedWrites(); len(w) != 0 {
+			t.Errorf("owned writes: %v", w)
+		}
+		if sw := tt.StoreWrites(); len(sw) != 0 {
+			t.Errorf("store writes: %v", sw)
+		}
+		if se := tt.StaticEffects(); len(se) != 0 {
+			t.Errorf("static effects: %v", se)
+		}
+		if dm := tt.DisposedMemos(); len(dm) != 0 {
+			t.Errorf("disposed memos: %v", dm)
+		}
+		tt.Close()
+	})
+	tt.Frame()
+	if got == nil || got.Dark || got.Surface != light.Surface {
+		t.Fatalf("initial light palette = %+v", got)
+	}
+
+	Look(true, "Green")
+	tt.Frame()
+	if got.Dark || got.Surface != sepia.Surface || got.Accent != Accents[5].Light {
+		t.Fatalf("sepia+green palette = %+v", got)
+	}
+
+	tt.SetDark(true)
+	tt.Frame()
+	if !got.Dark || got.Surface != dark.Surface || got.Accent != Accents[5].Dark {
+		t.Fatalf("dark+green palette = %+v", got)
+	}
+
+	tt.SetDark(false)
+	tt.Frame()
+	if got.Dark || got.Surface != sepia.Surface {
+		t.Fatalf("back to sepia palette = %+v", got)
+	}
+}
 
 func TestPageAndCodeFamilies(t *testing.T) {
 	t.Cleanup(func() { SetFonts("", "", "", "") })

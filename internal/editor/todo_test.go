@@ -74,8 +74,8 @@ func TestDuePopover(t *testing.T) {
 	if e.dueOpen != n.ID {
 		t.Fatal("the next month closed the popover")
 	}
-	if !DueToday(e.dues[n.ID].at, now) {
-		t.Fatalf("the next month chose %v", e.dues[n.ID].at)
+	if !DueToday(e.dues[n.ID].at.Peek(), now) {
+		t.Fatalf("the next month chose %v", e.dues[n.ID].at.Peek())
 	}
 	want := time.Date(now.Year(), now.Month()+1, 15, 0, 0, 0, 0, time.Local)
 	click(want.Format("January 2, 2006"))
@@ -131,7 +131,7 @@ func TestDueChipStaysPut(t *testing.T) {
 		t.Fatalf("no date offered in %v", tt.Texts())
 	}
 	e.PlaceCaret(e.Content.Children[0].ID, 0)
-	tt.Move(focused.X+focused.W/2, focused.Y+focused.H/2)
+	tt.MoveTo(ui.Point{X: focused.X + focused.W/2, Y: focused.Y + focused.H/2})
 	tt.Frame()
 	if hovered, ok := e.chips[n.ID]; !ok || hovered.X != focused.X {
 		t.Errorf("the date is at %v under the pointer, %v with the caret", hovered.X, focused.X)

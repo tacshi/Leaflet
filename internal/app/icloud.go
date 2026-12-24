@@ -27,12 +27,17 @@ func (a *App) supabaseTip() string {
 	return ""
 }
 
-func (a *App) signInButton(c *ui.Context) {
-	tip := a.supabaseTip()
-	tipped(c, "signin-tip", tip, func() {
-		if primary(c, "signin", "", locales.CommonSignIn()).Disabled(tip != "").Clicked() {
-			a.navigate(Route{Kind: "signin"})
-		}
+func (a *App) signInButton() {
+	a.mountUI()
+	ui.DynamicOn(func() string {
+		a.track()
+		return a.supabaseTip()
+	}, func(tip string) {
+		tipped("signin-tip", tip, func() {
+			primary("signin", "", locales.CommonSignIn()).Disabled(tip != "").OnClick(func() {
+				a.navigate(Route{Kind: "signin"})
+			})
+		})
 	})
 }
 
@@ -71,6 +76,9 @@ func (a *App) setICloud(on bool) {
 	a.settings.ICloudSync = on
 	a.saveSettings()
 	a.syncErr, a.syncError = nil, ""
+	if a.revSig != nil {
+		a.touch()
+	}
 	c := a.core()
 	go func() {
 		err := c.SwitchICloud(on)

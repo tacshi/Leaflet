@@ -36,8 +36,13 @@ type imageCache struct {
 	gifs    map[string]*gifData
 	players map[string]*gifPlayer
 	making  map[string]bool
+	failed  map[string]time.Time
 	// cleared counts clears: a player made across one is closed.
 	cleared int
+
+	failCtx  *ui.Context
+	failSig  *ui.Signal[uint64]
+	failPost func(func())
 }
 
 type gifData struct {
@@ -46,14 +51,18 @@ type gifData struct {
 }
 
 type gifPlayer struct {
-	p     *ui.VideoPlayer
-	shown time.Time
+	p       *ui.VideoPlayer
+	dec     ui.VideoDecoder
+	link    string
+	shown   time.Time
+	mounted int
 }
 
 const (
 	playerIdle = 30 * time.Second
 	// gifIdle is how long an animated GIF's bytes stay once it's not shown.
-	gifIdle = 2 * time.Minute
+	gifIdle      = 2 * time.Minute
+	imageRetryIn = 10 * time.Second
 	// maxPictureBytes bounds a picture from the web, as web.Fetch does.
 	maxPictureBytes = 20 << 20
 	maxPixels       = doc.MaxPixels
@@ -83,7 +92,13 @@ var (
 // is installed once and delegates through activeImageCache so concurrent
 // callers never race on netimage's global HTTP client.
 func newImageCache(root string) *imageCache {
-	ic := &imageCache{root: root, gifs: map[string]*gifData{}, players: map[string]*gifPlayer{}, making: map[string]bool{}}
+	ic := &imageCache{
+		root:    root,
+		gifs:    map[string]*gifData{},
+		players: map[string]*gifPlayer{},
+		making:  map[string]bool{},
+		failed:  map[string]time.Time{},
+	}
 	activeImageCache.Store(ic)
 	imageClientOnce.Do(func() {
 		netimage.SetClient(&http.Client{Transport: pictureTransport{web: web.Transport()}})
@@ -92,15 +107,61 @@ func newImageCache(root string) *imageCache {
 }
 
 // get returns the picture at link, nil while it comes; failed says the last
-// try failed, which netimage tries again a while later as views ask. The view
-// of c is built again once it comes. side bounds the bitmap's longest side,
-// 0 for netimage's default.
-func (ic *imageCache) get(c *ui.Context, link string, side int) (pic ui.ImageSource, failed bool) {
-	if link == "" {
+// try failed, which netimage tries again a while later as views ask. Call get
+// inside a reactive scope (a DynamicOn compute, Show condition, Memo or
+// binding) while a window's context is current. side bounds the bitmap's
+// longest side, 0 for netimage's default.
+func (ic *imageCache) get(link string, side int) (pic ui.ImageSource, failed bool) {
+	if link == "" || ic == nil {
 		return nil, false
 	}
-	pic, err := netimage.Load(c, link, netimage.Options{MaxSide: side})
-	return pic, err != nil
+	src := netimage.Load(link, netimage.Options{MaxSide: side}).Get()
+	if src != nil {
+		return src, false
+	}
+	return nil, ic.isFailed(link)
+}
+
+func (ic *imageCache) isFailed(link string) bool {
+	c := ui.Current()
+	ic.mu.Lock()
+	if ic.failCtx != c || ic.failSig == nil {
+		ic.failCtx = c
+		ic.failSig = ui.NewSignal(uint64(0))
+		ic.failPost = c.Post
+	}
+	sig := ic.failSig
+	ic.mu.Unlock()
+	sig.Get()
+
+	key := gifKey(link)
+	ic.mu.Lock()
+	at, ok := ic.failed[key]
+	ic.mu.Unlock()
+	return ok && time.Since(at) < imageRetryIn
+}
+
+func (ic *imageCache) recordOutcome(link string, ok bool) {
+	if ic == nil || link == "" {
+		return
+	}
+	key := gifKey(link)
+	ic.mu.Lock()
+	changed := false
+	if ok {
+		if _, had := ic.failed[key]; had {
+			delete(ic.failed, key)
+			changed = true
+		}
+	} else {
+		ic.failed[key] = time.Now()
+		changed = true
+	}
+	sig, post := ic.failSig, ic.failPost
+	ic.mu.Unlock()
+	if changed && sig != nil && post != nil {
+		post(func() { sig.Set(sig.Peek() + 1) })
+	}
 }
 
 // fileURL is the link a picture of the library's is read by.
@@ -148,48 +209,116 @@ func (ic *imageCache) player(link, block string, done func()) *ui.VideoPlayer {
 	g.used = time.Now()
 	if gp, ok := ic.players[key]; ok {
 		gp.shown = time.Now()
+		if gp.p == nil && gp.dec != nil {
+			p, err := ui.NewVideoPlayer(gp.dec)
+			gp.dec = nil
+			if err != nil {
+				log.Printf("gif %s: %v", link, err)
+				delete(ic.players, key)
+				return nil
+			}
+			p.SetLoop(true)
+			gp.p = p
+		}
 		return gp.p
 	}
 	ic.making[key] = true
 	data, cleared := g.data, ic.cleared
+	normLink := gifKey(link)
 	go func() {
 		d, err := ui.NewGIFDecoder(data)
-		var p *ui.VideoPlayer
-		if err == nil {
-			p, err = ui.NewVideoPlayer(d)
-		}
 		if err != nil {
 			log.Printf("gif %s: %v", link, err)
-		} else {
-			p.SetLoop(true)
 		}
 		ic.mu.Lock()
 		delete(ic.making, key)
-		if ic.cleared != cleared {
-			if p != nil {
-				p.Close()
+		if d != nil {
+			if ic.cleared != cleared {
+				if c, ok := d.(io.Closer); ok {
+					_ = c.Close()
+				}
+			} else {
+				ic.players[key] = &gifPlayer{dec: d, link: normLink, shown: time.Now()}
 			}
-		} else {
-			ic.players[key] = &gifPlayer{p: p, shown: time.Now()}
 		}
 		ic.mu.Unlock()
-		done()
+		if done != nil {
+			done()
+		}
 	}()
 	return nil
+}
+
+// holdPlayer marks an animated GIF player as mounted by block.
+func (ic *imageCache) holdPlayer(block string, p *ui.VideoPlayer) {
+	if ic == nil || block == "" || p == nil {
+		return
+	}
+	suffix := "#" + block
+	now := time.Now()
+	ic.mu.Lock()
+	for key, gp := range ic.players {
+		if gp.p == p && strings.HasSuffix(key, suffix) {
+			gp.mounted++
+			gp.shown = now
+			if g, ok := ic.gifs[gp.link]; ok {
+				g.used = now
+			}
+			break
+		}
+	}
+	ic.mu.Unlock()
+}
+
+// releasePlayer decrements a mounted GIF player's count and closes it when unmounted.
+func (ic *imageCache) releasePlayer(block string, p *ui.VideoPlayer) {
+	if ic == nil || block == "" || p == nil {
+		return
+	}
+	suffix := "#" + block
+	now := time.Now()
+	ic.mu.Lock()
+	for key, gp := range ic.players {
+		if gp.p == p && strings.HasSuffix(key, suffix) {
+			gp.mounted--
+			if g, ok := ic.gifs[gp.link]; ok {
+				g.used = now
+			}
+			if gp.mounted <= 0 {
+				gp.p.Close()
+				delete(ic.players, key)
+			}
+			break
+		}
+	}
+	ic.mu.Unlock()
 }
 
 // release closes the players of blocks no longer shown, and lets go of the
 // GIFs not shown for a while. netimage lets go of its bitmap of such a GIF
 // too, so that showing it again reads it again, and it plays.
 func (ic *imageCache) release(now time.Time) {
+	if ic == nil {
+		return
+	}
 	var gone []string
 	ic.mu.Lock()
 	for key, gp := range ic.players {
+		if gp.mounted > 0 {
+			gp.shown = now
+			if g, ok := ic.gifs[gp.link]; ok {
+				g.used = now
+			}
+			continue
+		}
 		if now.Sub(gp.shown) < playerIdle {
 			continue
 		}
 		if gp.p != nil {
 			gp.p.Close()
+		}
+		if c, ok := gp.dec.(io.Closer); ok {
+			_ = c.Close()
 		}
 		delete(ic.players, key)
 	}
@@ -215,9 +344,13 @@ func (ic *imageCache) clear() {
 			if gp.p != nil {
 				gp.p.Close()
 			}
+			if c, ok := gp.dec.(io.Closer); ok {
+				_ = c.Close()
+			}
 			delete(ic.players, key)
 		}
 		clear(ic.gifs)
+		clear(ic.failed)
 		ic.cleared++
 		ic.mu.Unlock()
 	}
@@ -242,9 +375,12 @@ func (t pictureTransport) cache() *imageCache {
 	return activeImageCache.Load()
 }
 
-func (t pictureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (t pictureTransport) RoundTrip(r *http.Request) (res *http.Response, retErr error) {
 	ic := t.cache()
-	var res *http.Response
+	origURL := firstURL(r)
+	defer func() {
+		ic.recordOutcome(origURL, retErr == nil && res != nil && res.StatusCode == http.StatusOK)
+	}()
 	var data []byte
 	switch r.URL.Scheme {
 	case "file":
@@ -285,7 +421,7 @@ func (t pictureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if animatedGIF(data) && ic != nil {
-		ic.keepGIF(firstURL(r), data)
+		ic.keepGIF(origURL, data)
 		// Kept in memory only, as its player is, so it plays after a restart.
 		res.Header.Set("Cache-Control", "no-store")
 	}
@@ -299,6 +435,9 @@ func (t pictureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func firstURL(r *http.Request) string {
 	for r.Response != nil && r.Response.Request != nil {
 		r = r.Response.Request
+	}
+	if r == nil || r.URL == nil {
+		return ""
 	}
 	return r.URL.String()
 }

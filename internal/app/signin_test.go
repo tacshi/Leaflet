@@ -39,7 +39,7 @@ func TestSignInAsAnotherAccountAsks(t *testing.T) {
 		t.Fatal("nothing waits to upload")
 	}
 	other := &store.User{ID: "u2", Email: "sam@example.com"}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 900, 700)
+	tt := newTester(t, func() { a.view() }, 900, 700)
 	a.signedIn(other)
 	tt.Frame()
 	if !tt.HasText(locales.SigninRemovesUnsynced(n, "sam@example.com")) {
@@ -96,7 +96,7 @@ func TestSignInFinishedOnAPage(t *testing.T) {
 	a.router = ui.NewRouter("/signin")
 	a.routerAt = a.router.Path()
 	a.navigate(Route{Kind: "page", ID: p.ID})
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	a.signedIn(&store.User{ID: "u2", Email: "sam@example.com"})
 	tt.Frame()
@@ -309,12 +309,12 @@ func TestICloudSyncDisablesSupabaseSignIn(t *testing.T) {
 		t.Skip("no server to sign in to")
 	}
 	a.settings.ICloudSync = true
-	tt := ui.NewTester(func(c *ui.Context) { a.signInView(c) }, 900, 700)
+	tt := newTester(t, func() { a.signInView() }, 900, 700)
 	r, ok := tt.Find(locales.SigninContinueSupabase())
 	if !ok {
 		t.Fatalf("no button in %v", tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(time.Second)
 	tt.Frame()
 	if !tt.HasText(locales.SettingsSupabaseICloudOn()) {
@@ -368,7 +368,7 @@ func TestEmailCodeSendsAgain(t *testing.T) {
 	}))
 	t.Cleanup(hs.Close)
 	a.backend = remote.New(remote.Settings{URL: hs.URL, PublishableKey: "test"}, a.st)
-	tt := ui.NewTester(func(c *ui.Context) { a.emailCodeForm(c) }, 600, 400)
+	tt := newTester(t, func() { a.emailCodeForm() }, 600, 400)
 	tt.Frame()
 	a.signIn.email = "sam@example.com"
 	if err := tt.Click(locales.SigninSendCode()); err != nil {
@@ -470,10 +470,10 @@ func signedInFromAPage(t *testing.T) (*App, *ui.Tester, store.Page) {
 	a.route = Route{Kind: "page", ID: p.ID}
 	a.loadPage(p.ID)
 	a.router = ui.NewRouter(a.route.path())
-	a.router.Transition = ui.TransitionNone
+	a.router.Transition = ui.PageNone
 	a.routerAt = a.router.Path()
 	a.navigate(Route{Kind: "signin"})
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	a.signedIn(&store.User{ID: "u2", Email: "sam@example.com"})
 	tt.Frame()
@@ -513,7 +513,7 @@ func TestTheSignInScreenSignedInOffersNoSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.session = a.st.Session()
-	tt := ui.NewTester(func(c *ui.Context) { a.signInView(c) }, 900, 700)
+	tt := newTester(t, func() { a.signInView() }, 900, 700)
 	tt.Frame()
 	if !tt.HasText(locales.SettingsSignedInAs("me@example.com")) {
 		t.Errorf("no word of the account in %v", tt.Texts())

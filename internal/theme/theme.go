@@ -6,6 +6,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/theme/icons"
@@ -20,97 +21,94 @@ const (
 )
 
 type Palette struct {
-	Ground, Sidebar, Surface, Panel                   ui.Color
-	Border, Divider, Separator                        ui.Color
-	Text, TextSecondary, TextMuted, Placeholder, Icon ui.Color
-	Accent, OnAccent, AccentSoft, AccentSoftBorder    ui.Color
-	AccentText, NavSelected, AgentSection, Selection  ui.Color
-	WarnBg, WarnBorder, WarnText                      ui.Color
-	OkBg, OkBorder, OkText                            ui.Color
-	DangerBg, DangerBorder, Danger, DangerText        ui.Color
-	ChartMuted, Inverse, OnInverse, Hover             ui.Color
-	Shadow                                            ui.Color
-	Code                                              ui.Color
+	Ground, Sidebar, Surface, Panel                   style.Color
+	Border, Divider, Separator                        style.Color
+	Text, TextSecondary, TextMuted, Placeholder, Icon style.Color
+	Accent, OnAccent, AccentSoft, AccentSoftBorder    style.Color
+	AccentText, NavSelected, AgentSection, Selection  style.Color
+	WarnBg, WarnBorder, WarnText                      style.Color
+	OkBg, OkBorder, OkText                            style.Color
+	DangerBg, DangerBorder, Danger, DangerText        style.Color
+	ChartMuted, Inverse, OnInverse, Hover             style.Color
+	Shadow                                            style.Color
+	Code                                              style.Color
 	Dark, Opaque                                      bool
 }
 
 var light = Palette{
-	Ground: ui.Hex("#F5F6F8"), Sidebar: ui.Hex("#EDEFF3"), Surface: ui.Hex("#FFFFFF"), Panel: ui.Hex("#FAFAFB"),
-	Border: ui.Hex("#DDE0E6"), Divider: ui.Hex("#E6E8EC"),
-	Text: ui.Hex("#16181D"), TextSecondary: ui.Hex("#3D424C"), TextMuted: ui.Hex("#565C67"), Placeholder: ui.Hex("#6B717C"), Icon: ui.Hex("#4A505B"),
-	Accent: ui.Hex("#3446C9"), OnAccent: ui.Hex("#FFFFFF"), AccentSoft: ui.Hex("#ECEEFC"), AccentSoftBorder: ui.Hex("#C9D0F3"),
-	AccentText: ui.Hex("#2A3699"), NavSelected: ui.Hex("#DFE3F6"), AgentSection: ui.Hex("#F1F3FE"), Selection: ui.Hex("#D9DEF8"),
-	WarnBg: ui.Hex("#FDF3E7"), WarnBorder: ui.Hex("#F3DDC2"), WarnText: ui.Hex("#7A3A08"),
-	OkBg: ui.Hex("#F1F8F3"), OkBorder: ui.Hex("#D5E5DA"), OkText: ui.Hex("#1E5A35"),
-	DangerBg: ui.Hex("#FFF7F7"), DangerBorder: ui.Hex("#F0C9C9"), Danger: ui.Hex("#C62828"), DangerText: ui.Hex("#A61B1B"),
-	ChartMuted: ui.Hex("#9AA1AD"), Inverse: ui.Hex("#16181D"), OnInverse: ui.Hex("#FFFFFF"),
-	Hover: ui.RGBA(22, 24, 29, 0.05), Shadow: ui.RGBA(16, 18, 22, 0.10), Code: ui.Hex("#F1F2F5"),
-	Separator: ui.RGBA(0, 0, 0, 0.09),
+	Ground: style.Hex("#F5F6F8"), Sidebar: style.Hex("#EDEFF3"), Surface: style.Hex("#FFFFFF"), Panel: style.Hex("#FAFAFB"),
+	Border: style.Hex("#DDE0E6"), Divider: style.Hex("#E6E8EC"),
+	Text: style.Hex("#16181D"), TextSecondary: style.Hex("#3D424C"), TextMuted: style.Hex("#565C67"), Placeholder: style.Hex("#6B717C"), Icon: style.Hex("#4A505B"),
+	Accent: style.Hex("#3446C9"), OnAccent: style.Hex("#FFFFFF"), AccentSoft: style.Hex("#ECEEFC"), AccentSoftBorder: style.Hex("#C9D0F3"),
+	AccentText: style.Hex("#2A3699"), NavSelected: style.Hex("#DFE3F6"), AgentSection: style.Hex("#F1F3FE"), Selection: style.Hex("#D9DEF8"),
+	WarnBg: style.Hex("#FDF3E7"), WarnBorder: style.Hex("#F3DDC2"), WarnText: style.Hex("#7A3A08"),
+	OkBg: style.Hex("#F1F8F3"), OkBorder: style.Hex("#D5E5DA"), OkText: style.Hex("#1E5A35"),
+	DangerBg: style.Hex("#FFF7F7"), DangerBorder: style.Hex("#F0C9C9"), Danger: style.Hex("#C62828"), DangerText: style.Hex("#A61B1B"),
+	ChartMuted: style.Hex("#9AA1AD"), Inverse: style.Hex("#16181D"), OnInverse: style.Hex("#FFFFFF"),
+	Hover: style.RGBA(22, 24, 29, 0.05), Shadow: style.RGBA(16, 18, 22, 0.10), Code: style.Hex("#F1F2F5"),
+	Separator: style.RGBA(0, 0, 0, 0.09),
 }
 
 var dark = Palette{
-	Ground: ui.Hex("#101216"), Sidebar: ui.Hex("#16191E"), Surface: ui.Hex("#1B1E24"), Panel: ui.Hex("#181B20"),
-	Border: ui.Hex("#2E333C"), Divider: ui.Hex("#272B33"),
-	Text: ui.Hex("#E9EBEF"), TextSecondary: ui.Hex("#C0C5CE"), TextMuted: ui.Hex("#9EA4AF"), Placeholder: ui.Hex("#8A909B"), Icon: ui.Hex("#A9AFBA"),
-	Accent: ui.Hex("#4F5FD9"), OnAccent: ui.Hex("#FFFFFF"), AccentSoft: ui.Hex("#242A4D"), AccentSoftBorder: ui.Hex("#3A4377"),
-	AccentText: ui.Hex("#BAC3FF"), NavSelected: ui.Hex("#283058"), AgentSection: ui.Hex("#1E2342"), Selection: ui.Hex("#34407A"),
-	WarnBg: ui.Hex("#34261A"), WarnBorder: ui.Hex("#5A4127"), WarnText: ui.Hex("#F2C493"),
-	OkBg: ui.Hex("#16291E"), OkBorder: ui.Hex("#29483A"), OkText: ui.Hex("#93D6AA"),
-	DangerBg: ui.Hex("#341B1B"), DangerBorder: ui.Hex("#5C2D2D"), Danger: ui.Hex("#E25B5B"), DangerText: ui.Hex("#FFA3A3"),
-	ChartMuted: ui.Hex("#6B7280"), Inverse: ui.Hex("#E9EBEF"), OnInverse: ui.Hex("#16181D"),
-	Hover: ui.RGBA(233, 235, 239, 0.06), Shadow: ui.RGBA(0, 0, 0, 0.35), Code: ui.Hex("#23272E"),
-	Separator: ui.RGBA(255, 255, 255, 0.08), Dark: true,
+	Ground: style.Hex("#101216"), Sidebar: style.Hex("#16191E"), Surface: style.Hex("#1B1E24"), Panel: style.Hex("#181B20"),
+	Border: style.Hex("#2E333C"), Divider: style.Hex("#272B33"),
+	Text: style.Hex("#E9EBEF"), TextSecondary: style.Hex("#C0C5CE"), TextMuted: style.Hex("#9EA4AF"), Placeholder: style.Hex("#8A909B"), Icon: style.Hex("#A9AFBA"),
+	Accent: style.Hex("#4F5FD9"), OnAccent: style.Hex("#FFFFFF"), AccentSoft: style.Hex("#242A4D"), AccentSoftBorder: style.Hex("#3A4377"),
+	AccentText: style.Hex("#BAC3FF"), NavSelected: style.Hex("#283058"), AgentSection: style.Hex("#1E2342"), Selection: style.Hex("#34407A"),
+	WarnBg: style.Hex("#34261A"), WarnBorder: style.Hex("#5A4127"), WarnText: style.Hex("#F2C493"),
+	OkBg: style.Hex("#16291E"), OkBorder: style.Hex("#29483A"), OkText: style.Hex("#93D6AA"),
+	DangerBg: style.Hex("#341B1B"), DangerBorder: style.Hex("#5C2D2D"), Danger: style.Hex("#E25B5B"), DangerText: style.Hex("#FFA3A3"),
+	ChartMuted: style.Hex("#6B7280"), Inverse: style.Hex("#E9EBEF"), OnInverse: style.Hex("#16181D"),
+	Hover: style.RGBA(233, 235, 239, 0.06), Shadow: style.RGBA(0, 0, 0, 0.35), Code: style.Hex("#23272E"),
+	Separator: style.RGBA(255, 255, 255, 0.08), Dark: true,
 }
 
 var sepia = Palette{
-	Ground: ui.Hex("#F1E8D6"), Sidebar: ui.Hex("#ECE2CD"), Surface: ui.Hex("#F8F1E3"), Panel: ui.Hex("#F4ECDC"),
-	Border: ui.Hex("#DCCFB6"), Divider: ui.Hex("#E5D9C3"),
-	Text: ui.Hex("#3B2A1A"), TextSecondary: ui.Hex("#5A4632"), TextMuted: ui.Hex("#6B5743"), Placeholder: ui.Hex("#806B55"), Icon: ui.Hex("#67533F"),
-	WarnBg: ui.Hex("#F8E8D2"), WarnBorder: ui.Hex("#EBD2B0"), WarnText: ui.Hex("#7A3A08"),
-	OkBg: ui.Hex("#EAEEDB"), OkBorder: ui.Hex("#D2DBBC"), OkText: ui.Hex("#2D5A28"),
-	DangerBg: ui.Hex("#F8E6DE"), DangerBorder: ui.Hex("#EBC6B8"), Danger: ui.Hex("#B8321F"), DangerText: ui.Hex("#9A2414"),
-	ChartMuted: ui.Hex("#A8987F"), Inverse: ui.Hex("#3B2A1A"), OnInverse: ui.Hex("#F8F1E3"),
-	Hover: ui.RGBA(59, 42, 26, 0.06), Shadow: ui.RGBA(60, 40, 20, 0.12), Code: ui.Hex("#EFE5D2"),
-	Separator: ui.RGBA(80, 50, 20, 0.12), Opaque: true,
+	Ground: style.Hex("#F1E8D6"), Sidebar: style.Hex("#ECE2CD"), Surface: style.Hex("#F8F1E3"), Panel: style.Hex("#F4ECDC"),
+	Border: style.Hex("#DCCFB6"), Divider: style.Hex("#E5D9C3"),
+	Text: style.Hex("#3B2A1A"), TextSecondary: style.Hex("#5A4632"), TextMuted: style.Hex("#6B5743"), Placeholder: style.Hex("#806B55"), Icon: style.Hex("#67533F"),
+	WarnBg: style.Hex("#F8E8D2"), WarnBorder: style.Hex("#EBD2B0"), WarnText: style.Hex("#7A3A08"),
+	OkBg: style.Hex("#EAEEDB"), OkBorder: style.Hex("#D2DBBC"), OkText: style.Hex("#2D5A28"),
+	DangerBg: style.Hex("#F8E6DE"), DangerBorder: style.Hex("#EBC6B8"), Danger: style.Hex("#B8321F"), DangerText: style.Hex("#9A2414"),
+	ChartMuted: style.Hex("#A8987F"), Inverse: style.Hex("#3B2A1A"), OnInverse: style.Hex("#F8F1E3"),
+	Hover: style.RGBA(59, 42, 26, 0.06), Shadow: style.RGBA(60, 40, 20, 0.12), Code: style.Hex("#EFE5D2"),
+	Separator: style.RGBA(80, 50, 20, 0.12), Opaque: true,
 }
 
 func init() { sepia = withAccent(sepia, light.Accent) }
 
 var Accents = []struct {
 	Name        string
-	Light, Dark ui.Color
+	Light, Dark style.Color
 }{
 	{"Indigo", light.Accent, dark.Accent},
-	{"Blue", ui.Hex("#1F6FD1"), ui.Hex("#3B82F6")},
-	{"Purple", ui.Hex("#7A3FC2"), ui.Hex("#8B5CF6")},
-	{"Pink", ui.Hex("#B8256A"), ui.Hex("#D9468A")},
-	{"Orange", ui.Hex("#B8500F"), ui.Hex("#D2661F")},
-	{"Green", ui.Hex("#1E7A4C"), ui.Hex("#2E8F5E")},
-	{"Graphite", ui.Hex("#525866"), ui.Hex("#6E7583")},
+	{"Blue", style.Hex("#1F6FD1"), style.Hex("#3B82F6")},
+	{"Purple", style.Hex("#7A3FC2"), style.Hex("#8B5CF6")},
+	{"Pink", style.Hex("#B8256A"), style.Hex("#D9468A")},
+	{"Orange", style.Hex("#B8500F"), style.Hex("#D2661F")},
+	{"Green", style.Hex("#1E7A4C"), style.Hex("#2E8F5E")},
+	{"Graphite", style.Hex("#525866"), style.Hex("#6E7583")},
 }
 
-var (
-	lookMu sync.RWMutex
-	look   struct {
-		sepia  bool
-		accent string
-	}
-)
+type lookState struct {
+	sepia  bool
+	accent string
+}
+
+var lookSig = ui.NewSignal(lookState{})
 
 func Look(isSepia bool, accent string) {
-	lookMu.Lock()
-	look.sepia, look.accent = isSepia, accent
-	lookMu.Unlock()
+	lookSig.Set(lookState{sepia: isSepia, accent: accent})
 }
 
-func Accent(name string, isDark bool, system ui.Color) (ui.Color, bool) {
+func Accent(name string, isDark bool, system style.Color) (style.Color, bool) {
 	if name == "system" || name == "" {
 		if system.A == 0 {
 			name = "Blue"
 		} else {
 			system.A = 255
 			if isDark {
-				return system.Mix(ui.Hex("#FFFFFF"), 0.12), true
+				return system.Mix(style.Hex("#FFFFFF"), 0.12), true
 			}
 			return system, true
 		}
@@ -123,12 +121,12 @@ func Accent(name string, isDark bool, system ui.Color) (ui.Color, bool) {
 			return a.Light, true
 		}
 	}
-	return ui.Color{}, false
+	return style.Color{}, false
 }
 
 type paletteKey struct {
 	dark, sepia bool
-	accent      ui.Color
+	accent      style.Color
 }
 
 var (
@@ -136,13 +134,9 @@ var (
 	palettes   = map[paletteKey]*Palette{}
 )
 
-func Of(c *ui.Context) *Palette {
-	isDark := c.Theme().Dark
-	lookMu.RLock()
-	accentName, sepia := look.accent, look.sepia
-	lookMu.RUnlock()
-	accent, _ := Accent(accentName, isDark, c.Preferences().Accent)
-	k := paletteKey{isDark, sepia && !isDark, accent}
+func paletteOf(isDark, isSepia bool, accentName string, system style.Color) *Palette {
+	accent, _ := Accent(accentName, isDark, system)
+	k := paletteKey{isDark, isSepia && !isDark, accent}
 	palettesMu.RLock()
 	p, ok := palettes[k]
 	palettesMu.RUnlock()
@@ -160,6 +154,75 @@ func Of(c *ui.Context) *Palette {
 	return &built
 }
 
+func Of() *Palette {
+	c := ui.Current()
+	isDark := c.Theme().Dark
+	lk := lookSig.Get()
+	return paletteOf(isDark, lk.sepia, lk.accent, c.Preferences().Accent)
+}
+
+// Peek returns the current palette without subscribing to theme or look signals,
+// for Draw callbacks and event handlers.
+func Peek() *Palette {
+	c := ui.Current()
+	return ui.Untrack(func() *Palette {
+		lk := lookSig.Peek()
+		return paletteOf(c.Theme().Dark, lk.sepia, lk.accent, c.Preferences().Accent)
+	})
+}
+
+// C holds reactive color accessors for every Palette token, usable directly
+// in style attributes (e.g. style.Background(theme.C.Surface)).
+var C = struct {
+	Ground, Sidebar, Surface, Panel                   func() style.Color
+	Border, Divider, Separator                        func() style.Color
+	Text, TextSecondary, TextMuted, Placeholder, Icon func() style.Color
+	Accent, OnAccent, AccentSoft, AccentSoftBorder    func() style.Color
+	AccentText, NavSelected, AgentSection, Selection  func() style.Color
+	WarnBg, WarnBorder, WarnText                      func() style.Color
+	OkBg, OkBorder, OkText                            func() style.Color
+	DangerBg, DangerBorder, Danger, DangerText        func() style.Color
+	ChartMuted, Inverse, OnInverse, Hover             func() style.Color
+	Shadow, Code                                      func() style.Color
+}{
+	Ground:           func() style.Color { return Of().Ground },
+	Sidebar:          func() style.Color { return Of().Sidebar },
+	Surface:          func() style.Color { return Of().Surface },
+	Panel:            func() style.Color { return Of().Panel },
+	Border:           func() style.Color { return Of().Border },
+	Divider:          func() style.Color { return Of().Divider },
+	Separator:        func() style.Color { return Of().Separator },
+	Text:             func() style.Color { return Of().Text },
+	TextSecondary:    func() style.Color { return Of().TextSecondary },
+	TextMuted:        func() style.Color { return Of().TextMuted },
+	Placeholder:      func() style.Color { return Of().Placeholder },
+	Icon:             func() style.Color { return Of().Icon },
+	Accent:           func() style.Color { return Of().Accent },
+	OnAccent:         func() style.Color { return Of().OnAccent },
+	AccentSoft:       func() style.Color { return Of().AccentSoft },
+	AccentSoftBorder: func() style.Color { return Of().AccentSoftBorder },
+	AccentText:       func() style.Color { return Of().AccentText },
+	NavSelected:      func() style.Color { return Of().NavSelected },
+	AgentSection:     func() style.Color { return Of().AgentSection },
+	Selection:        func() style.Color { return Of().Selection },
+	WarnBg:           func() style.Color { return Of().WarnBg },
+	WarnBorder:       func() style.Color { return Of().WarnBorder },
+	WarnText:         func() style.Color { return Of().WarnText },
+	OkBg:             func() style.Color { return Of().OkBg },
+	OkBorder:         func() style.Color { return Of().OkBorder },
+	OkText:           func() style.Color { return Of().OkText },
+	DangerBg:         func() style.Color { return Of().DangerBg },
+	DangerBorder:     func() style.Color { return Of().DangerBorder },
+	Danger:           func() style.Color { return Of().Danger },
+	DangerText:       func() style.Color { return Of().DangerText },
+	ChartMuted:       func() style.Color { return Of().ChartMuted },
+	Inverse:          func() style.Color { return Of().Inverse },
+	OnInverse:        func() style.Color { return Of().OnInverse },
+	Hover:            func() style.Color { return Of().Hover },
+	Shadow:           func() style.Color { return Of().Shadow },
+	Code:             func() style.Color { return Of().Code },
+}
+
 func For(isDark bool) *Palette {
 	if isDark {
 		return &dark
@@ -168,11 +231,11 @@ func For(isDark bool) *Palette {
 }
 
 func PaletteFor(isDark, isSepia bool, accent string) Palette {
-	color, _ := Accent(accent, isDark, ui.Color{})
+	color, _ := Accent(accent, isDark, style.Color{})
 	return made(isDark, isSepia && !isDark, color)
 }
 
-func made(isDark, isSepia bool, accent ui.Color) Palette {
+func made(isDark, isSepia bool, accent style.Color) Palette {
 	p := *For(isDark)
 	if isSepia {
 		p = sepia
@@ -183,8 +246,8 @@ func made(isDark, isSepia bool, accent ui.Color) Palette {
 	return p
 }
 
-func withAccent(p Palette, accent ui.Color) Palette {
-	tint := func(light, dark float32) ui.Color {
+func withAccent(p Palette, accent style.Color) Palette {
+	tint := func(light, dark float32) style.Color {
 		if p.Dark {
 			return p.Surface.Mix(accent, dark)
 		}
@@ -194,20 +257,19 @@ func withAccent(p Palette, accent ui.Color) Palette {
 	p.AccentSoft, p.AccentSoftBorder = tint(0.09, 0.2), tint(0.27, 0.5)
 	p.NavSelected, p.AgentSection, p.Selection = tint(0.16, 0.28), tint(0.06, 0.13), tint(0.19, 0.45)
 	if p.Dark {
-		p.AccentText = accent.Mix(ui.Hex("#FFFFFF"), 0.6)
+		p.AccentText = accent.Mix(style.Hex("#FFFFFF"), 0.6)
 	} else {
 		p.AccentText = accent.Mix(p.Text, 0.25)
 	}
-	p.OnAccent = ui.Hex("#FFFFFF")
+	p.OnAccent = style.Hex("#FFFFFF")
 	if 0.299*float32(accent.R)+0.587*float32(accent.G)+0.114*float32(accent.B) > 165 {
-		p.OnAccent = ui.Hex("#18181B")
+		p.OnAccent = style.Hex("#18181B")
 	}
 	return p
 }
 
-func Apply(c *ui.Context) {
-	p := Of(c)
-	t := *c.Theme()
+func buildUITheme(base *ui.Theme, p *Palette) *ui.Theme {
+	t := *base
 	t.Background = p.Surface
 	t.Surface = p.Ground
 	t.SurfaceHover = p.Hover
@@ -225,12 +287,24 @@ func Apply(c *ui.Context) {
 	t.Radius = 8
 	t.FontSize = 14
 	t.Font = UIFont
-	c.SetTheme(&t)
+	return &t
+}
+
+func Apply() {
+	c := ui.Current()
+	ui.Effect(func() {
+		lk := lookSig.Get()
+		sysAccent := c.Preferences().Accent
+		lightPal := paletteOf(false, lk.sepia, lk.accent, sysAccent)
+		darkPal := paletteOf(true, false, lk.accent, sysAccent)
+		c.SetThemes(buildUITheme(ui.LightTheme(), lightPal), buildUITheme(ui.DarkTheme(), darkPal))
+	})
 }
 
 var (
-	pageFontsMu sync.RWMutex
-	pageFonts   struct {
+	pageFontsMu    sync.RWMutex
+	fontsChosenSig = ui.NewSignal(0)
+	pageFonts      struct {
 		latin, chinese, japanese, code string
 		chosen                         int
 	}
@@ -240,13 +314,13 @@ func SetFonts(latin, chinese, japanese, code string) {
 	pageFontsMu.Lock()
 	pageFonts.latin, pageFonts.chinese, pageFonts.japanese, pageFonts.code = latin, chinese, japanese, code
 	pageFonts.chosen++
+	chosen := pageFonts.chosen
 	pageFontsMu.Unlock()
+	fontsChosenSig.Set(chosen)
 }
 
 func FontsChosen() int {
-	pageFontsMu.RLock()
-	defer pageFontsMu.RUnlock()
-	return pageFonts.chosen
+	return fontsChosenSig.Get()
 }
 
 func PageFamily(text string) string {

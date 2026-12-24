@@ -1114,6 +1114,14 @@ func (a *App) speechSettings() {
 
 		ui.For(providersMemo, func(p recording.SpeechProvider) string { return p.ID }, func(p recording.SpeechProvider) {
 			id := p.ID
+			nameFn := func() string {
+				for _, cur := range providersMemo.Get() {
+					if cur.ID == id {
+						return cur.Name
+					}
+				}
+				return p.Name
+			}
 			row := ui.ButtonBase().Key("sp:"+id).Style(
 				style.Justify(style.Start),
 				style.Dynamic(func() style.Attr {
@@ -1125,9 +1133,9 @@ func (a *App) speechSettings() {
 					}
 					return st
 				}),
-			).Label(p.Name)
+			).Label(nameFn)
 			row.Children(func() {
-				settingRow("row", p.Name, func() string {
+				settingRow("row", nameFn, func() string {
 					for _, cur := range providersMemo.Get() {
 						if cur.ID == id {
 							return cur.Place

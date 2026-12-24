@@ -648,9 +648,12 @@ func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
 	t.Cleanup(srv2.Close)
 
 	a := templatesApp(t)
+	posted := make(chan func(), 16)
+	a.post = func(fn func()) { posted <- fn }
 	a.settings.Stt = store.SttSettings{Provider: recording.Endpoint, BaseURL: srv1.URL, Model: "whisper-1"}
 	a.speech.keyLoaded, a.speech.keysRead = true, true
 	a.speech.keyURL, a.speech.key, a.speech.keyTyped = srv1.URL, "secret-1", true
+	a.speech.sonioxSaved = true
 	a.speech.open = recording.Endpoint
 	t.Cleanup(func() {
 		if a.speech.keyTimer != nil {
@@ -664,6 +667,17 @@ func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
 		})
 	}, 800, 900)
 	tt.Frame()
+
+	drainPosted := func() {
+		t.Helper()
+		select {
+		case fn := <-posted:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not post update callback")
+		}
+		tt.Frame()
+	}
 
 	if err := tt.Click(locales.RecSttTest()); err != nil {
 		t.Fatal(err)
@@ -700,12 +714,12 @@ func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("editing endpoint config did not cancel in-flight test")
 	}
-	tt.Frame()
+	drainPosted()
 	if a.speech.testing || a.speech.testResult != "" {
 		t.Fatalf("after config edit: testing=%v result=%q", a.speech.testing, a.speech.testResult)
 	}
 
-	// Start a second test on srv2, then close/switch the provider row before it completes.
+	// Start a second test on srv2, then switch to Soniox before it completes.
 	if err := tt.Click(locales.RecSttTest()); err != nil {
 		t.Fatal(err)
 	}
@@ -717,8 +731,11 @@ func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("second test request did not arrive")
 	}
-	if err := tt.Click(recording.ProviderName(recording.Endpoint)); err != nil {
+	if err := tt.Click(recording.ProviderName("soniox")); err != nil {
 		t.Fatal(err)
+	}
+	if a.speech.open != "soniox" {
+		t.Fatalf("expected provider switch to soniox, open=%q", a.speech.open)
 	}
 	close(release2)
 	select {
@@ -726,9 +743,7 @@ func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("second server handler did not finish")
 	}
-	for range 3 {
-		tt.Frame()
-	}
+	drainPosted()
 	if a.speech.testResult != "" || tt.HasText(locales.RecSttItWorks()) {
 		t.Errorf("stale speech test result shown after switching provider: %q (texts=%q)", a.speech.testResult, tt.Texts())
 	}

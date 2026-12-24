@@ -683,23 +683,10 @@ func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Mutate credential/config fields through the UI immediately while Test is in flight.
-	if err := tt.Focus("http://localhost:8000/v1"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type(srv2.URL)
-	if err := tt.Focus("gpt-transcribe"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("whisper-2")
-	if err := tt.Focus(locales.RecSttOptional()); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("secret-2")
-	tt.Frame()
+	// Mutate fields immediately after clicking Test (before the worker completes dialing)
+	// to verify credentials/config were snapshotted on the UI thread with no data race.
+	a.settings.Stt.Model = "mutated-before-connect"
+	a.speech.key = "mutated-key"
 
 	select {
 	case got := <-arrived1:
@@ -709,6 +696,26 @@ func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("first test request did not arrive")
 	}
+
+	// Edit endpoint config through the UI while the first request is in flight:
+	// it must cancel the request and clear testing/result state.
+	if err := tt.Focus("http://localhost:8000/v1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type(srv2.URL)
+	if err := tt.Focus("gpt-transcribe"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("whisper-2")
+	if err := tt.Focus(locales.RecSttOptional()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("secret-2")
+	tt.Frame()
+
 	select {
 	case <-canceled1:
 	case <-time.After(5 * time.Second):

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents"
@@ -43,8 +44,8 @@ func TestSidebarTree(t *testing.T) {
 	faq, _ := a.st.CreatePage(store.NewPageOptions{Title: "FAQ", ParentID: prd.ID})
 	notes, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	if !tt.HasText("Product") || !tt.HasText("Notes") || tt.HasText("PRD") {
@@ -68,8 +69,8 @@ func TestSidebarTree(t *testing.T) {
 	if !tt.HasText("FAQ") {
 		t.Errorf("the open page's row does not show: %v", tt.Texts())
 	}
-	if a.treeRow < 0 || a.treeState.Item(a.treeRow) != "page:"+faq.ID {
-		t.Errorf("chosen row %d", a.treeRow)
+	if a.treeSel == nil || a.treeSel.Peek() != "page:"+faq.ID {
+		t.Errorf("chosen %v", a.treeSel)
 	}
 }
 
@@ -82,8 +83,8 @@ func TestSidebarDragPages(t *testing.T) {
 		ids = append(ids, p.ID)
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	order := func() (out []string) {
@@ -101,11 +102,11 @@ func TestSidebarDragPages(t *testing.T) {
 		}
 		x, y := f.X+f.W/2, f.Y+f.H/2
 		ty := o.Y + o.H/2 + dy
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		for i := 1; i <= 4; i++ {
-			tt.Move(x, y+(ty-y)*float32(i)/4)
+			tt.MoveTo(ui.Point{X: x, Y: y + (ty-y)*float32(i)/4})
 		}
-		tt.Release(x, ty)
+		tt.Release(ui.Point{X: x, Y: ty})
 		a.reloadAll()
 		tt.Frame()
 	}
@@ -156,8 +157,8 @@ func TestSidebarDragBesideAPageWhoseParentIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	top := func() (out []string) {
@@ -178,11 +179,11 @@ func TestSidebarDragBesideAPageWhoseParentIsGone(t *testing.T) {
 		}
 		x, y := f.X+f.W/2, f.Y+f.H/2
 		ty := o.Y + o.H/2 + dy
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		for i := 1; i <= 4; i++ {
-			tt.Move(x, y+(ty-y)*float32(i)/4)
+			tt.MoveTo(ui.Point{X: x, Y: y + (ty-y)*float32(i)/4})
 		}
-		tt.Release(x, ty)
+		tt.Release(ui.Point{X: x, Y: ty})
 		a.reloadAll()
 		tt.Frame()
 	}
@@ -207,8 +208,8 @@ func TestSidebarDragOut(t *testing.T) {
 	sync, _ := a.st.CreatePage(store.NewPageOptions{Title: "Sync", ParentID: welcome.ID})
 	a.reloadAll()
 	a.treeOpen("page", welcome.ID)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	drag := func(from string, tx, ty float32) {
@@ -218,11 +219,11 @@ func TestSidebarDragOut(t *testing.T) {
 			t.Fatalf("no %s in %v", from, tt.Texts())
 		}
 		x, y := f.X+f.W/2, f.Y+f.H/2
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		for i := 1; i <= 4; i++ {
-			tt.Move(x+(tx-x)*float32(i)/4, y+(ty-y)*float32(i)/4)
+			tt.MoveTo(ui.Point{X: x + (tx-x)*float32(i)/4, Y: y + (ty-y)*float32(i)/4})
 		}
-		tt.Release(tx, ty)
+		tt.Release(ui.Point{X: tx, Y: ty})
 		a.reloadAll()
 		tt.Frame()
 	}
@@ -271,7 +272,7 @@ func TestMoveOffersWhatADragCould(t *testing.T) {
 		}
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) { a.moveDialog(c) }, 600, 700)
+	tt := newTester(t, func() { a.moveDialog() }, 600, 700)
 	offers := func(id string) []string {
 		t.Helper()
 		a.dialogs.openMove(id)
@@ -299,9 +300,9 @@ func TestBreadcrumbs(t *testing.T) {
 	faq, _ := a.st.CreatePage(store.NewPageOptions{Title: "FAQ", ParentID: prd.ID})
 	a.reloadAll()
 	a.openPage(faq.ID)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(t, func() {
 		if p := a.pageByID(a.page.id); p != nil {
-			a.breadcrumbs(c, *p)
+			a.breadcrumbs(*p)
 		}
 	}, 600, 60)
 	tt.Frame()
@@ -321,7 +322,7 @@ func TestBreadcrumbs(t *testing.T) {
 func TestSettingsSections(t *testing.T) {
 	a := templatesApp(t)
 	a.settingsSection = "account"
-	tt := ui.NewTester(func(c *ui.Context) { a.settingsNav(c).FillHeight() }, 300, 400)
+	tt := newTester(t, func() { a.settingsNav().Style(style.Height(style.Fill)) }, 300, 400)
 	tt.Frame()
 	if err := tt.Click("Sync and storage"); err != nil {
 		t.Fatal(err)
@@ -341,7 +342,7 @@ func TestGeneralSettingsHoldLanguageAndLinks(t *testing.T) {
 	a := templatesApp(t)
 	a.settings.Theme = "system"
 	a.settingsSection = "general"
-	tt := ui.NewTester(func(c *ui.Context) { a.settingsBody(c) }, 700, 600)
+	tt := newTester(t, func() { a.settingsBody() }, 700, 600)
 	tt.Frame()
 	for _, s := range []string{locales.SettingsLanguage(), locales.SettingsOpenLinks()} {
 		if !tt.HasText(s) {
@@ -349,6 +350,7 @@ func TestGeneralSettingsHoldLanguageAndLinks(t *testing.T) {
 		}
 	}
 	a.settingsSection = "appearance"
+	a.touch()
 	tt.Frame()
 	for _, s := range []string{locales.SettingsLanguage(), locales.SettingsOpenLinks()} {
 		if tt.HasText(s) {
@@ -366,7 +368,7 @@ func TestSettingsModal(t *testing.T) {
 	a.route = Route{Kind: "signin"}
 	a.router = ui.NewRouter("/signin")
 	a.routerAt = a.router.Path()
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Settings (⌘,)"); err != nil {
 		t.Fatal(err)
@@ -387,6 +389,7 @@ func TestSettingsModal(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.account.deleteOpen = true
+	a.touch()
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -445,7 +448,7 @@ func TestTheTitleBarPassesADeletedPage(t *testing.T) {
 	a.route = Route{Kind: "page", ID: one.ID}
 	a.loadPage(one.ID)
 	a.router = ui.NewRouter(a.route.path())
-	a.router.Transition = ui.TransitionNone
+	a.router.Transition = ui.PageNone
 	a.routerAt = a.router.Path()
 	for _, p := range []store.Page{two, three} {
 		a.navigate(Route{Kind: "page", ID: p.ID})
@@ -454,7 +457,7 @@ func TestTheTitleBarPassesADeletedPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	for _, step := range []struct {
 		button string
@@ -505,8 +508,8 @@ func TestSidebarTabs(t *testing.T) {
 	_, _ = a.st.CreatePage(store.NewPageOptions{Title: "Standup", Tags: []string{"Work", "daily"}})
 	_, _ = a.st.CreatePage(store.NewPageOptions{Title: "Untagged"})
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	if err := tt.Click("New folder"); err != nil {
@@ -561,7 +564,7 @@ func TestRenameAndDeleteTag(t *testing.T) {
 	tpl, _ := a.st.CreatePage(store.NewPageOptions{Title: "Review", Template: true, Tags: []string{"q4", "keep"}})
 	a.reloadAll()
 	a.dialogs.openRenameTag("work")
-	tt := ui.NewTester(func(c *ui.Context) { a.tagDialog(c) }, 600, 400)
+	tt := newTester(t, func() { a.tagDialog() }, 600, 400)
 	tt.Frame()
 	tt.Frame()
 	tt.Type("job")
@@ -602,8 +605,8 @@ func TestDeleteFilePutsItInTheBin(t *testing.T) {
 	}
 	a.reloadAll()
 	a.treeOpen("folder", f.ID)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 900, 600)
 	tt.Frame()
 	rightClickOn(t, tt, "budget.txt")
@@ -634,7 +637,7 @@ func TestFolderNotMadeSaysSo(t *testing.T) {
 	}
 	a.dialogs.openRenameFolder(nil)
 	a.dialogs.folderName = "Product"
-	tt := ui.NewTester(a.folderDialog, 600, 400)
+	tt := newTester(t, a.folderDialog, 600, 400)
 	tt.Frame()
 	if err := tt.Click(locales.DialogFolderCreate()); err != nil {
 		t.Fatal(err)
@@ -658,8 +661,8 @@ func TestOpenFileNotHereSaysSo(t *testing.T) {
 	}
 	a.reloadAll()
 	a.treeOpen("folder", f.ID)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 900, 600)
 	tt.Frame()
 	rightClickOn(t, tt, "budget.txt")
@@ -677,8 +680,8 @@ func TestSidebarFooter(t *testing.T) {
 	a := templatesApp(t)
 	a.backend = remote.SignedInForTest("http://127.0.0.1:1", a.st, "u1")
 	a.settings.SidebarOpen, a.updatable = true, true
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	if _, ok := tt.Find(locales.CommonSignIn()); ok {
@@ -686,11 +689,13 @@ func TestSidebarFooter(t *testing.T) {
 	}
 	plain := tt.Texts()
 	a.updateLooking = true
+	a.touch()
 	tt.Frame()
 	if got := tt.Texts(); len(got) != len(plain) {
 		t.Errorf("a check that has found nothing shows: %q, was %q", got, plain)
 	}
 	a.updateBusy = locales.SidebarDownloadingUpdate("2.0.0")
+	a.touch()
 	tt.Frame()
 	if _, ok := tt.Find(locales.SidebarDownloadingUpdate("2.0.0")); !ok {
 		t.Error("nothing shows the update downloading")
@@ -705,11 +710,13 @@ func TestSidebarFooter(t *testing.T) {
 		t.Errorf("the account row went to %+v", a.route)
 	}
 	a.updateLooking, a.updateBusy, a.updateReady = false, "", "2.0.0"
+	a.touch()
 	tt.Frame()
 	if _, ok := tt.Find(locales.SidebarRestartToUpdate("2.0.0")); !ok {
 		t.Error("no icon for the update installed")
 	}
 	a.session.SignedIn = true
+	a.touch()
 	tt.Frame()
 	if _, ok := tt.Find(locales.SidebarSignInToSync()); ok {
 		t.Error("signed in, the account row still signs in")
@@ -748,34 +755,35 @@ func TestSharedPageListedOnce(t *testing.T) {
 			t.Errorf("a shared page is among the user's own")
 		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.tree(c) }, 300, 600)
+	tt := newTester(t, func() { a.tree() }, 300, 600)
 	tt.Frame()
+	theirsTitle := a.pageByID(theirs).DisplayTitle()
 	n := 0
-	for i := 0; i < a.treeState.Rows(); i++ {
-		if a.treeState.Item(i) == "page:"+theirs {
+	for _, s := range tt.Texts() {
+		if s == theirsTitle {
 			n++
 		}
 	}
 	if n != 1 {
-		t.Errorf("the shared page has %d rows", n)
+		t.Errorf("the shared page has %d rows in %v", n, tt.Texts())
 	}
 }
 
 func TestSharedSubpageStaysInside(t *testing.T) {
 	a := templatesApp(t)
 	theirs, kid := sharedTree(t, a)
-	a.treeState.Indent = 16
-	if _, _, _, ok := a.dropSpot(nil, pageDrag{kid}, "page:"+theirs, 10, 1, 26); ok {
+	a.treeIndentPx = 16
+	if _, _, _, ok := a.dropSpot(pageDrag{kid}, "page:"+theirs, 10, 1, 26); ok {
 		t.Error("the subpage goes before the shared page")
 	}
-	if _, _, _, ok := a.dropSpot(nil, pageDrag{kid}, "page:"+theirs, 10, 25, 26); ok {
+	if _, _, _, ok := a.dropSpot(pageDrag{kid}, "page:"+theirs, 10, 25, 26); ok {
 		t.Error("the subpage goes after the shared page")
 	}
-	if _, _, _, ok := a.dropSpot(nil, pageDrag{kid}, "page:"+kid, -20, 25, 26); ok {
+	if _, _, _, ok := a.dropSpot(pageDrag{kid}, "page:"+kid, -20, 25, 26); ok {
 		t.Error("the subpage goes a level out, after the shared page")
 	}
 	a.treeOpen("page", theirs)
-	if at, target, _, ok := a.dropSpot(nil, pageDrag{kid}, "page:"+theirs, 10, 25, 26); !ok || at != dropAfter || target != "page:"+theirs {
+	if at, target, _, ok := a.dropSpot(pageDrag{kid}, "page:"+theirs, 10, 25, 26); !ok || at != dropAfter || target != "page:"+theirs {
 		t.Errorf("after the open shared page: %d %s %v", at, target, ok)
 	}
 }
@@ -804,8 +812,8 @@ func TestPageRowMenuLeavesOutAddSubpage(t *testing.T) {
 	p, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
 	a.reloadAll()
 	for _, header := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Button(c.Key("menu"), "Menu").Menu(func(m *ui.Menu) { a.pageMenu(m, *a.pageByID(p.ID), header) })
+		tt := newTester(t, func() {
+			ui.Button("Menu").Key("menu").Menu(func(m *ui.Menu) { a.pageMenu(m, *a.pageByID(p.ID), header) })
 		}, 300, 200)
 		tt.Frame()
 		if err := tt.Click("Menu"); err != nil {
@@ -898,11 +906,11 @@ func TestTreeArrowsGoByFolders(t *testing.T) {
 	notes, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
 	a.reloadAll()
 	folder := "folder:" + f.ID
-	var pageAccent, folderAccent bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
-		pageAccent = onAccent(c, &a.treeState, a.treeRow, "page:"+notes.ID)
-		folderAccent = onAccent(c, &a.treeState, a.treeRow, folder)
+	var accent style.Color
+	tt := newTester(t, func() {
+		theme.Apply()
+		accent = theme.Peek().Accent
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	clickOn(t, tt, "Notes")
@@ -910,24 +918,24 @@ func TestTreeArrowsGoByFolders(t *testing.T) {
 	if a.route.ID != notes.ID {
 		t.Fatalf("route %+v", a.route)
 	}
-	if !pageAccent || folderAccent {
-		t.Errorf("with the page chosen: page on the accent %v, folder %v", pageAccent, folderAccent)
+	if accentAcross(t, tt, 260, "Notes", accent) < 50 || accentAcross(t, tt, 260, "Product", accent) >= 50 {
+		t.Errorf("with the page chosen: Notes or Product accent mismatch")
 	}
 	tt.Key(0, ui.KeyUp)
 	for range 3 {
 		tt.Frame()
 	}
-	if a.treeState.Open.Has(folder) || a.treeRow < 0 || a.treeState.Item(a.treeRow) != folder {
-		t.Fatalf("after Up: open %v, row %d", a.treeState.Open.Has(folder), a.treeRow)
+	if a.treeExpanded.Has(folder) || a.treeSel.Peek() != folder {
+		t.Fatalf("after Up: open %v, sel %q", a.treeExpanded.Has(folder), a.treeSel.Peek())
 	}
 	// The open page's buttons and title leave the accent's colors with the
 	// choice: they would show white on the sidebar.
-	if pageAccent || !folderAccent {
-		t.Errorf("after Up: page on the accent %v, folder %v", pageAccent, folderAccent)
+	if accentAcross(t, tt, 260, "Notes", accent) >= 50 || accentAcross(t, tt, 260, "Product", accent) < 50 {
+		t.Errorf("after Up: Notes or Product accent mismatch")
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !a.treeState.Open.Has(folder) || !tt.HasText("PRD") {
+	if !a.treeExpanded.Has(folder) || !tt.HasText("PRD") {
 		t.Errorf("Enter left the folder closed: %v", tt.Texts())
 	}
 }
@@ -944,27 +952,22 @@ func TestClickOnFolderLeavesPageChosen(t *testing.T) {
 	}
 	notes, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	clickOn(t, tt, "Notes")
 	tt.Frame()
-	chosen := func() string {
-		if a.treeRow < 0 || a.treeRow >= a.treeState.Rows() {
-			return ""
-		}
-		return a.treeState.Item(a.treeRow)
-	}
+	chosen := func() string { return a.treeSel.Peek() }
 	folder := "folder:" + f.ID
 	// The row's left edge, before its arrow, is the list's and not the row
 	// content's, which handles its own clicks: the list chooses the row.
 	for _, open := range []bool{true, false, true} {
 		_, y := middleOf(t, tt, "Product")
-		tt.ClickAt(12, y)
+		tt.ClickAt(ui.Point{X: 12, Y: y})
 		tt.Frame()
 		tt.Advance(time.Second) // not a double click
-		if a.treeState.Open.Has(folder) != open {
+		if a.treeExpanded.Has(folder) != open {
 			t.Fatalf("the click left the folder open %v", !open)
 		}
 		if got := chosen(); got != "page:"+notes.ID {
@@ -1047,7 +1050,7 @@ func TestFolderShowsInTheSidebar(t *testing.T) {
 	a.settings.SidebarOpen, a.settings.SidebarTab = false, tabTags
 	a.dialogs.openRenameFolder(nil)
 	a.dialogs.folderName = "Work"
-	tt := ui.NewTester(a.folderDialog, 600, 400)
+	tt := newTester(t, a.folderDialog, 600, 400)
 	tt.Frame()
 	if err := tt.Click(locales.DialogFolderCreate()); err != nil {
 		t.Fatal(err)
@@ -1057,22 +1060,23 @@ func TestFolderShowsInTheSidebar(t *testing.T) {
 		t.Fatalf("folders %+v", a.folders)
 	}
 	work := a.folders[0]
-	if !a.settings.SidebarOpen || a.settings.SidebarTab != tabPages || a.treeState.Open.Has("folder:"+work.ID) {
-		t.Errorf("sidebar open %v at tab %d, folder open %v", a.settings.SidebarOpen, a.settings.SidebarTab, a.treeState.Open.Has("folder:"+work.ID))
+	a.ensureUI()
+	if !a.settings.SidebarOpen || a.settings.SidebarTab != tabPages || a.treeExpanded.Has("folder:"+work.ID) {
+		t.Errorf("sidebar open %v at tab %d, folder open %v", a.settings.SidebarOpen, a.settings.SidebarTab, a.treeExpanded.Has("folder:"+work.ID))
 	}
 
 	p, _ := a.st.CreatePage(store.NewPageOptions{Title: "Plan", FolderID: work.ID})
 	a.reloadAll()
 	a.openPage(p.ID)
-	a.treeState.Open.Remove("folder:" + work.ID)
+	a.treeExpanded.Delete("folder:" + work.ID)
 	a.settings.SidebarOpen, a.settings.SidebarTab = false, tabTodos
-	crumbs := ui.NewTester(func(c *ui.Context) { a.breadcrumbs(c, *a.pageByID(p.ID)) }, 600, 60)
+	crumbs := newTester(t, func() { a.breadcrumbs(*a.pageByID(p.ID)) }, 600, 60)
 	crumbs.Frame()
 	if err := crumbs.Click("Work"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.settings.SidebarOpen || a.settings.SidebarTab != tabPages || !a.treeState.Open.Has("folder:"+work.ID) {
-		t.Errorf("after the path's folder: sidebar open %v at tab %d, folder open %v", a.settings.SidebarOpen, a.settings.SidebarTab, a.treeState.Open.Has("folder:"+work.ID))
+	if !a.settings.SidebarOpen || a.settings.SidebarTab != tabPages || !a.treeExpanded.Has("folder:"+work.ID) {
+		t.Errorf("after the path's folder: sidebar open %v at tab %d, folder open %v", a.settings.SidebarOpen, a.settings.SidebarTab, a.treeExpanded.Has("folder:"+work.ID))
 	}
 }
 
@@ -1123,15 +1127,15 @@ func TestTitleTooltipOnlyWhenCut(t *testing.T) {
 		}
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	tt.Frame()
 	// The row shows its title, and names it: a tooltip shows it once more.
 	tipped := func(title string) bool {
 		x, y := middleOf(t, tt, title)
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		for range 20 {
 			tt.Advance(50 * time.Millisecond)
 			tt.Frame()
@@ -1142,10 +1146,10 @@ func TestTitleTooltipOnlyWhenCut(t *testing.T) {
 				n++
 			}
 		}
-		tt.Move(0, 0)
+		tt.MoveTo(ui.Point{X: 0, Y: 0})
 		tt.Advance(time.Second)
 		tt.Frame()
-		return n > 2
+		return n > 1
 	}
 	if tipped(whole) {
 		t.Errorf("%q, shown whole, has a tooltip", whole)
@@ -1163,14 +1167,14 @@ func TestOpenPageStaysInTheAccent(t *testing.T) {
 	a.settings.SidebarOpen = true
 	notes, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
 	a.reloadAll()
-	var other string
-	var accent ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		accent = c.Theme().Accent
-		ui.Column(c).Width(260).FillHeight().Children(func() {
-			ui.TextInput(c.Key("other"), &other).Label("Other").AutoFocus()
-			a.sidebar(c)
+	other := ui.NewSignal("")
+	var accent style.Color
+	tt := newTester(t, func() {
+		theme.Apply()
+		accent = theme.Peek().Accent
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() {
+			ui.TextInput(other).Label("Other").AutoFocus().Key("other")
+			a.sidebar()
 		})
 	}, 260, 600)
 	tt.Frame()
@@ -1187,7 +1191,7 @@ func TestOpenPageStaysInTheAccent(t *testing.T) {
 
 // accentAcross counts the pixels of the accent on the line across the
 // window, width wide, through the middle of the text s.
-func accentAcross(t *testing.T, tt *ui.Tester, width float32, s string, accent ui.Color) int {
+func accentAcross(t *testing.T, tt *ui.Tester, width float32, s string, accent style.Color) int {
 	t.Helper()
 	_, y := middleOf(t, tt, s)
 	img := tt.Image()
@@ -1204,13 +1208,13 @@ func accentAcross(t *testing.T, tt *ui.Tester, width float32, s string, accent u
 func clickOn(t *testing.T, tt *ui.Tester, s string) {
 	t.Helper()
 	x, y := middleOf(t, tt, s)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 }
 
 func rightClickOn(t *testing.T, tt *ui.Tester, s string) {
 	t.Helper()
 	x, y := middleOf(t, tt, s)
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(ui.Point{X: x, Y: y})
 }
 
 func middleOf(t *testing.T, tt *ui.Tester, s string) (x, y float32) {

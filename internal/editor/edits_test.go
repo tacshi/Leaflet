@@ -154,7 +154,7 @@ func TestTableCellsShiftTab(t *testing.T) {
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{table} })
 	tt.Frame()
 	box := boxOf(e, table.ID)
-	tt.ClickAt(box.X+20, box.Y+box.H*0.75)
+	tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H*0.75})
 	tt.Frame()
 	for _, want := range []string{cellKey(table.ID, 0, 1), cellKey(table.ID, 0, 0), cellKey(table.ID, 0, 0)} {
 		tt.Key(ui.Shift, ui.KeyTab)
@@ -177,7 +177,7 @@ func TestTableMissingACell(t *testing.T) {
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{table} })
 	tt.Frame()
 	box := boxOf(e, table.ID)
-	tt.ClickAt(box.X+20, box.Y+box.H*0.75)
+	tt.ClickAt(ui.Point{X: box.X + 20, Y: box.Y + box.H*0.75})
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
@@ -243,15 +243,15 @@ func TestClickOnALinkOpensIt(t *testing.T) {
 	})
 	tt.Frame()
 	l, box := e.layouts[n.ID], boxOf(e, n.ID)
-	last := l.layout.SelectionRects(ui.TextInputRange{Start: 3, End: 4})[0]
+	last := l.layout.Selection(3, 4)[0]
 	y := box.Y + l.y + last.Y + last.H/2
-	tt.ClickAt(box.X+l.x+last.X+last.W*0.8, y)
+	tt.ClickAt(ui.Point{X: box.X + l.x + last.X + last.W*0.8, Y: y})
 	tt.Frame()
 	if len(host.opened) != 1 || host.opened[0] != "p1" {
 		t.Fatalf("a click on its last letter opened %v", host.opened)
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(box.X+l.x+last.X+last.W+6, y)
+	tt.ClickAt(ui.Point{X: box.X + l.x + last.X + last.W + 6, Y: y})
 	tt.Frame()
 	if len(host.opened) != 1 {
 		t.Errorf("a click beside it opened %v", host.opened)
@@ -728,8 +728,8 @@ func TestAFormulaIsTypesetUntilTheCaretIsAtIt(t *testing.T) {
 	if !typeset() {
 		t.Error("not typeset with the caret away")
 	}
-	if l := e.layout(n, theme.For(false)); len(l.maths) != 1 || len(l.layout.Objects()) == 0 {
-		t.Errorf("laid out with %d formulas, %d objects", len(l.maths), len(l.layout.Objects()))
+	if l := e.layout(n, theme.For(false)); len(l.maths) != 1 || objectCount(l.layout) == 0 {
+		t.Errorf("laid out with %d formulas, %d objects", len(l.maths), objectCount(l.layout))
 	}
 	e.anchor, e.focus = Pos{n.ID, 6}, Pos{n.ID, 6}
 	if typeset() {
@@ -747,4 +747,16 @@ func TestAFormulaIsTypesetUntilTheCaretIsAtIt(t *testing.T) {
 	if _, maths := e.spans(n, theme.For(false), font); len(maths) != 0 {
 		t.Error("half a formula typeset")
 	}
+}
+
+func objectCount(l *ui.TextLayout) int {
+	n := 0
+	for _, line := range l.Lines {
+		for _, g := range line.Glyphs {
+			if g.Object {
+				n++
+			}
+		}
+	}
+	return n
 }

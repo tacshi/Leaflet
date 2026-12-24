@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents"
@@ -16,117 +17,263 @@ import (
 	"leaflet/locales"
 )
 
-func (a *App) pageView(c *ui.Context) {
+type pageFullMode struct {
+	diagram string
+	fullMap string
+}
+
+type recordToolMode struct {
+	shown   bool
+	popover bool
+}
+
+type runBarKey struct {
+	running  bool
+	runID    string
+	status   string
+	undone   bool
+	activity string
+	edits    int
+	blocks   int
+	errorStr string
+	hidden   bool
+}
+
+func (a *App) pageView() {
+	a.mountUI()
 	ps := a.page
-	p := a.pageByID(ps.id)
-	if p == nil {
-		a.homeView(c)
+	if ps == nil {
+		a.homeView()
 		return
 	}
-	ps.editor.SetWidth(a.contentWidth(c))
-	ps.editor.Size = float32(a.settings.TextSize)
-	ps.editor.ModClickLinks = a.settings.ModClickLinks
-	a.titleBar(c, func() {
-		a.breadcrumbs(c, *p)
-		ui.Spacer(c)
-		a.syncStatus(c)
-		if a.rec.Active() {
-			a.recordingPill(c)
+	p0 := a.pageByID(ps.id)
+	if p0 == nil {
+		a.homeView()
+		return
+	}
+	type editorConfig struct {
+		width float32
+		size  float32
+		mod   bool
+	}
+	ui.Watch(func() editorConfig {
+		a.track()
+		return editorConfig{
+			width: a.contentWidth(),
+			size:  float32(a.settings.TextSize),
+			mod:   a.settings.ModClickLinks,
 		}
-		tools(c, func() {
-			if !a.rec.Active() && !ps.editor.ReadOnly {
-				record := iconButton(c, "record", "record", locales.PageRecord())
-				if len(recording.Choices(a.settings.Stt, a.speechKeys())) > 1 {
-					record.PopoverMenuButton(func(m *ui.Menu) {
-						a.transcribeItems(m, ps.id, func(provider string) { a.startRecording(ps.id, provider) })
+	}, func(cfg, _ editorConfig) {
+		ps.editor.SetWidth(cfg.width)
+		if ps.editor.Size != cfg.size || ps.editor.ModClickLinks != cfg.mod {
+			ps.editor.Size = cfg.size
+			ps.editor.ModClickLinks = cfg.mod
+			ps.editor.Refresh()
+		}
+	})
+	a.titleBar(func() {
+		type crumbKey struct {
+			id, title, parent, folder string
+			tmpl, ro                  bool
+		}
+		ui.DynamicOn(func() crumbKey {
+			a.track()
+			cur := a.pageByID(ps.id)
+			if cur == nil {
+				return crumbKey{id: ps.id}
+			}
+			return crumbKey{id: cur.ID, title: cur.Title, parent: cur.ParentID, folder: cur.FolderID, tmpl: cur.Template, ro: ps.editor.ReadOnly}
+		}, func(crumbKey) {
+			if cur := a.pageByID(ps.id); cur != nil {
+				a.breadcrumbs(*cur)
+			}
+		})
+		ui.Spacer()
+		a.syncStatus()
+		ui.Show(func() bool {
+			a.track()
+			return a.rec != nil && a.rec.Active()
+		}, func() {
+			a.recordingPill()
+		})
+		tools(func() {
+			ui.DynamicOn(func() recordToolMode {
+				a.track()
+				if a.rec == nil || a.rec.Active() || ps.editor.ReadOnly {
+					return recordToolMode{}
+				}
+				return recordToolMode{
+					shown:   true,
+					popover: len(recording.Choices(a.settings.Stt, a.speechKeys())) > 1,
+				}
+			}, func(m recordToolMode) {
+				if !m.shown {
+					return
+				}
+				record := iconButton("record", "record", locales.PageRecord())
+				if m.popover {
+					record.PopoverMenuButton(func(menu *ui.Menu) {
+						a.transcribeItems(menu, ps.id, func(provider string) { a.startRecording(ps.id, provider) })
 					}, endMenu)
-				} else if record.Clicked() {
-					a.startRecording(ps.id, "")
+				} else {
+					record.OnClick(func() {
+						a.startRecording(ps.id, "")
+					})
 				}
-			}
-			if !p.Template {
-				live := a.pub != nil && a.pub.page == ps.id && a.pub.state == "live"
-				icon, label := "share", locales.PageShare()
-				if live {
-					icon, label = "globe", locales.PageSharedPublicly()
+			})
+			ui.Show(func() bool {
+				a.track()
+				cur := a.pageByID(ps.id)
+				return cur != nil && !cur.Template
+			}, func() {
+				isLive := func() bool {
+					a.track()
+					return a.pub != nil && a.pub.page == ps.id && a.pub.state == "live"
 				}
-				share := iconButton(c, "share", icon, label)
-				if live {
-					share.TextColor(theme.Of(c).Accent)
-				}
-				if share.Clicked() {
+				share := iconButtonDynamic("share", func() string {
+					if isLive() {
+						return "globe"
+					}
+					return "share"
+				}, func() string {
+					if isLive() {
+						return locales.PageSharedPublicly()
+					}
+					return locales.PageShare()
+				})
+				share.Style(style.Dynamic(func() style.Attr {
+					if isLive() {
+						return style.TextColor(theme.Of().Accent)
+					}
+					return style.Attr{}
+				}))
+				share.OnClick(func() {
 					a.openShare(ps.id)
+				})
+			})
+			more := iconButton("page-more", "ellipsis", locales.PageActions())
+			more.Menu(func(m *ui.Menu) {
+				if cur := a.pageByID(ps.id); cur != nil {
+					a.pageMenu(m, *cur, true)
 				}
-			}
-			more := iconButton(c, "page-more", "ellipsis", locales.PageActions())
-			more.PopoverMenuButton(func(m *ui.Menu) { a.pageMenu(m, *p, true) }, endMenu)
-			a.panelToggle(c)
+			})
+			a.panelToggle()
 		})
 	})
-	if a.page != ps {
-		if a.win != nil {
-			a.win.Invalidate()
-		}
-		return
-	}
+
 	sess := a.hub.Session(ps.id)
-	ui.Box(c.Key("page-body")).Grow(1).Children(func() {
-		if ps.fullDiagram != "" {
-			if n := ps.editor.Content.Find(ps.fullDiagram); n != nil && n.Type == "diagram" {
-				a.fullDiagram(c, n)
-				return
+	ui.Box().Key("page-body").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+		ui.DynamicOn(func() pageFullMode {
+			a.track()
+			return pageFullMode{diagram: ps.fullDiagram, fullMap: ps.fullMap}
+		}, func(mode pageFullMode) {
+			if mode.diagram != "" {
+				if n := ps.editor.Content.Find(mode.diagram); n != nil && n.Type == "diagram" {
+					a.fullDiagram(n)
+					return
+				}
+				ps.fullDiagram = ""
 			}
-			a.leaveFullDiagram()
-		}
-		if ps.fullMap != "" {
-			if n := ps.editor.Content.Find(ps.fullMap); n != nil && n.Type == "map" {
-				a.fullMap(c, n)
-				return
+			if mode.fullMap != "" {
+				if n := ps.editor.Content.Find(mode.fullMap); n != nil && n.Type == "map" {
+					a.fullMap(n)
+					return
+				}
+				ps.fullMap = ""
 			}
-			a.leaveFullMap()
-		}
-		a.scrollToBlock(c)
-		a.scrollByEmbeds(ps)
-		scroll := ui.Scroll(c.Key("page-scroll:" + ps.id)).TrackScroll(&ps.scroll).Fill().Bind(&ps.view)
-		scroll.Children(func() {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(40, pagePadX, 160).Children(func() {
-				col := ui.Column(c).Width(a.contentWidth(c)).Gap(0)
-				col.Children(func() {
-					a.pageTitle(c, *p)
-					a.byline(c, *p)
-					if notices := a.pageNotices(c, ps.id); notices {
-						ui.Box(c).Height(8)
-					}
-					a.dimLit(c)
-					ps.editor.View(c)
-					if ps.editor.Focused() {
-						ps.caretSet = true
-					}
-					a.dropVideos()
-					a.dropEmbeds()
-					a.dropGonePlayers()
-					if ps.editor.Content.IsEmpty() && !ps.editor.ReadOnly && a.dialogs.inline == nil {
-						a.emptyActions(c)
-					}
-					a.inlinePrompt(c)
-					tail := ui.Box(c.Key("page-tail")).Height(220).FillWidth().Cursor(ui.CursorText)
-					if tail.Clicked() && !ps.editor.ReadOnly {
-						a.caretAtEnd()
-					}
+			a.scrollToBlock()
+			a.scrollByEmbeds(ps)
+			scroll := ui.ScrollView().Key("page-scroll:"+ps.id).TrackScroll(ps.scrollState()).
+				Style(style.Width(style.Fill), style.Height(style.Fill)).Ref(&ps.view)
+			scroll.Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(40, pagePadX, 160)).Ref(&ps.content).Children(func() {
+					col := ui.Column().Style(
+						style.Width(func() style.Length { return style.Length(a.contentWidth()) }),
+						style.Gap(0),
+					)
+					col.Children(func() {
+						a.pageTitle(*p0)
+						a.byline(*p0)
+						a.pageNotices(ps.id)
+						a.dimLit()
+						ps.editor.View()
+						ui.Effect(func() {
+							a.track()
+							if ps.editor.Focused() {
+								ps.caretSet = true
+							}
+						})
+						ui.Show(func() bool {
+							a.track()
+							return ps.editor.Content.IsEmpty() && !ps.editor.ReadOnly && a.dialogs.inline == nil
+						}, func() {
+							a.emptyActions()
+						})
+						a.inlinePrompt()
+						tail := ui.Box().Key("page-tail").Style(style.Height(220), style.Width(style.Fill), style.Cursor(style.CursorText))
+						tail.OnClick(func() {
+							if !ps.editor.ReadOnly {
+								a.caretAtEnd()
+								a.touch()
+							}
+						})
+					})
 				})
 			})
 		})
-		if sess.Running {
-			a.runningBar(c, sess)
-		} else if run := sess.Latest(); run != nil && time.Since(run.At) < 10*time.Minute && run.Status != "running" && time.Now().After(a.toastUntil) {
-			a.runBar(c, run)
-		}
+
+		ui.DynamicOn(func() runBarKey {
+			a.track()
+			if sess.Running {
+				var run *agents.Run
+				for _, r := range sess.Runs {
+					if r.Status == "running" || r.Status == "queued" {
+						run = r
+					}
+				}
+				ip := a.dialogs.inline
+				hidden := run == nil || (ip != nil && ip.runID == run.ID) ||
+					(run.Surface == "sidebar" && a.panelOpen && a.panelTab == 0 && a.agentScope == 0)
+				if hidden {
+					return runBarKey{running: true, hidden: true}
+				}
+				return runBarKey{
+					running:  true,
+					runID:    run.ID,
+					status:   run.Status,
+					activity: run.Activity,
+					edits:    len(run.Edits),
+				}
+			}
+			run := sess.Latest()
+			if run == nil || time.Since(run.At) >= 10*time.Minute || run.Status == "running" || !time.Now().After(a.toastUntil) ||
+				run.Error != "" || a.dialogs.hideRun == run.ID {
+				return runBarKey{hidden: true}
+			}
+			return runBarKey{
+				runID:    run.ID,
+				status:   run.Status,
+				undone:   run.Undone,
+				edits:    len(run.Edits),
+				blocks:   len(run.BlockIDs()),
+				errorStr: run.Error,
+			}
+		}, func(k runBarKey) {
+			if k.hidden {
+				return
+			}
+			if k.running {
+				a.runningBar(sess)
+			} else if run := sess.Latest(); run != nil {
+				a.runBar(run)
+			}
+		})
 	})
-	a.miniPlayer(c)
+	a.miniPlayer()
 }
 
-func (a *App) breadcrumbs(c *ui.Context, p store.Page) {
-	pal := theme.Of(c)
+func (a *App) breadcrumbs(p store.Page) {
+	a.mountUI()
 	var path []string
 	var open []func()
 	ancestors := a.ancestors(p.ID)
@@ -135,108 +282,100 @@ func (a *App) breadcrumbs(c *ui.Context, p store.Page) {
 		top = ancestors[0]
 	}
 	for _, f := range a.library().FolderPath(top.FolderID) {
+		fID := f.ID
 		path = append(path, f.Name)
-		open = append(open, func() { a.showInTree("folder", f.ID) })
+		open = append(open, func() { a.showInTree("folder", fID) })
 	}
 	for _, anc := range ancestors {
+		ancID := anc.ID
 		path = append(path, anc.DisplayTitle())
-		open = append(open, func() { a.openPage(anc.ID) })
+		open = append(open, func() { a.openPage(ancID) })
 	}
 	path = append(path, p.DisplayTitle())
-	ui.Row(c.Key("crumbs")).Gap(6).AlignItems(ui.Center).Margin(0, 0, 0, 6).Shrink(1).ClipX().Children(func() {
-		chosen := -1
-		crumbs := ui.Breadcrumbs(c, path, &chosen).Label(locales.PageBreadcrumbsLabel()).FontSize(13).Shrink(1)
-		if crumbs.Changed() && chosen >= 0 && chosen < len(open) {
-			open[chosen]()
-		}
+	ui.Row().Key("crumbs").Style(style.Gap(6), style.Align(style.Center), style.Margin(0, 0, 0, 6), style.Shrink(1), style.Overflow(style.ClipX)).Children(func() {
+		ui.Breadcrumbs(path, func(chosen int) {
+			if chosen >= 0 && chosen < len(open) {
+				open[chosen]()
+				a.touch()
+			}
+		}).Label(locales.PageBreadcrumbsLabel()).Style(style.FontSize(13), style.Shrink(1))
 		mark := func(icon, label string) {
-			ui.Icon(c, theme.Icon(icon)).FontSize(14).TextColor(pal.TextMuted).Shrink(0).Label(label).Tooltip(label)
+			ui.Icon(theme.Icon(icon)).Style(style.FontSize(14), style.TextColor(theme.C.TextMuted), style.NoShrink(true)).Label(label).Tooltip(label)
 		}
 		if p.Template {
 			mark("layout-template", locales.TemplatePill())
 		}
-		if a.page.editor.ReadOnly {
+		if a.page != nil && a.page.editor != nil && a.page.editor.ReadOnly {
 			mark("eye", locales.PageViewOnly())
 		}
 	})
 }
 
-func (a *App) syncStatus(c *ui.Context) {
-	pal := theme.Of(c)
+type syncStatusKey struct {
+	shown bool
+	icon  string
+	tip   string
+}
+
+func (a *App) syncStatusState() syncStatusKey {
 	if !a.syncOn() {
-		return
+		return syncStatusKey{}
 	}
-	var tip, icon string
 	switch {
 	case a.offlineNow():
-		tip, icon = locales.PageSyncOffline(), "cloud-off"
+		tip := locales.PageSyncOffline()
 		if a.pending > 0 {
 			tip = locales.PageSyncOfflineQueued(a.pending)
 		}
 		if a.settings.WorkOffline {
 			tip = locales.PageSyncGoOnline(tip)
 		}
+		return syncStatusKey{shown: true, icon: "cloud-off", tip: tip}
 	case a.syncError != "":
-		tip, icon = locales.PageSyncFailed(a.syncError), "circle-alert"
+		return syncStatusKey{shown: true, icon: "circle-alert", tip: locales.PageSyncFailed(a.syncError)}
 	default:
-		return
-	}
-	b := ui.ButtonBase(c.Key("sync-status")).Size(28, 28).Center().Radius(7).Label(tip).Tooltip(tip).TextColor(pal.WarnText)
-	if b.Hovered() {
-		b.Background(pal.Hover)
-	}
-	b.Children(func() { ui.Icon(c, theme.Icon(icon)).FontSize(15) })
-	if b.Clicked() {
-		if a.settings.WorkOffline {
-			a.settings.WorkOffline = false
-			a.saveSettings()
-		}
-		a.sync.Kick()
+		return syncStatusKey{}
 	}
 }
 
-func (a *App) pageTitle(c *ui.Context, p store.Page) {
-	pal := theme.Of(c)
-	ps := a.page
-	size := float32(a.settings.TextSize) * 2.15
-	in := ui.TextAreaBase(c.Key("title:"+p.ID), &ps.title).Bind(&ps.titleIn).Lines(1, 8).FillWidth().
-		Placeholder(locales.CommonUntitled()).
-		Font(theme.PageFamily(ps.title)).FontSize(size).FontWeight(700).TextColor(pal.Text).ReadOnly(ps.editor.ReadOnly).
-		Label(locales.PageTitleLabel()).Margin(0, 0, 6).
-		OnTextKey(func(k ui.TextKey) bool {
-			leave := k.Mods == 0 && (k.Key == ui.KeyEnter || k.Key == ui.KeyDown && ps.titleAtEnd)
-			if leave {
-				ps.titleLeave = true
-				if a.win != nil {
-					a.win.Invalidate()
-				}
-			}
-			return leave || k.Key == ui.KeyEnter
-		})
-	if ps.focusTitle > 0 {
-		if in.Focused() {
-			ps.focusTitle = 0
-		} else {
-			ps.focusTitle--
-			in.Focus()
-			if ps.selectTitle {
-				in.SetTextSelection(0, utf8.RuneCountInString(ps.title))
-			}
+func (a *App) syncStatus() {
+	ui.DynamicOn(func() syncStatusKey {
+		a.track()
+		return a.syncStatusState()
+	}, func(st syncStatusKey) {
+		if !st.shown {
+			return
 		}
-	}
-	if in.Changed() {
-		if strings.ContainsAny(ps.title, "\r\n") {
-			ps.title = strings.Join(strings.Fields(ps.title), " ")
-			if a.win != nil {
-				a.win.Invalidate()
+		b := ui.ButtonBase().Key("sync-status").Style(
+			style.Width(28), style.Height(28), style.Align(style.Center), style.Justify(style.Center), style.Radius(7),
+			style.Dynamic(func() style.Attr {
+				pal := theme.Of()
+				return style.Of(style.TextColor(pal.WarnText), style.Hover(style.Background(pal.Hover)))
+			}),
+		).Label(st.tip).Tooltip(st.tip)
+		b.Children(func() { ui.Icon(theme.Icon(st.icon)).Style(style.FontSize(15)) })
+		b.OnClick(func() {
+			if a.settings.WorkOffline {
+				a.settings.WorkOffline = false
+				a.saveSettings()
 			}
+			a.sync.Kick()
+			a.touch()
+		})
+	})
+}
+
+func (a *App) pageTitle(p store.Page) {
+	ps := a.page
+	var in *ui.TextAreaElement
+	titleSig := bindPtr(a, &ps.title, func(v string) {
+		if strings.ContainsAny(v, "\r\n") {
+			clean := strings.Join(strings.Fields(v), " ")
+			ps.title = clean
 		}
 		a.saveTitleSoon()
-	}
-	start, end := in.TextSelection()
-	ps.titleAtEnd = start == end && end == utf8.RuneCountInString(ps.title)
-	if ps.titleLeave {
-		ps.titleLeave = false
+	})
+	leaveToEditor := func() {
 		a.saveTitle()
 		if ch := ps.editor.Content.Children; len(ch) > 0 {
 			ps.editor.PlaceCaret(ch[0].ID, 0)
@@ -244,11 +383,57 @@ func (a *App) pageTitle(c *ui.Context, p store.Page) {
 		} else {
 			a.caretAtEnd()
 		}
+		a.touch()
 	}
+	in = ui.TextAreaBase(titleSig).Lines(1, 8).
+		Placeholder(locales.CommonUntitled()).
+		ReadOnly(func() bool {
+			a.track()
+			return ps.editor.ReadOnly
+		}).
+		OnTextKey(func(k ui.TextKey) bool {
+			start, end := in.TextSelection()
+			atEnd := start == end && end == utf8.RuneCountInString(k.Text())
+			ps.titleAtEnd = atEnd
+			leave := k.Mods == 0 && (k.Key == ui.KeyEnter || (k.Key == ui.KeyDown && atEnd))
+			if leave {
+				leaveToEditor()
+			}
+			return leave || k.Key == ui.KeyEnter
+		})
+	in.Element.Key("title:"+p.ID).Ref(&ps.titleIn).Style(
+		style.Width(style.Fill),
+		style.FontWeight(700),
+		style.TextColor(theme.C.Text),
+		style.Margin(0, 0, 6),
+		style.Dynamic(func() style.Attr {
+			a.track()
+			size := float32(a.settings.TextSize) * 2.15
+			return style.Of(style.Font(theme.PageFamily(titleSig.Get())), style.FontSize(size))
+		}),
+	).Label(locales.PageTitleLabel())
+
+	ui.AfterFrame(func() {
+		if ps.focusTitle <= 0 {
+			return
+		}
+		if ui.Untrack(ps.titleIn.Focused) {
+			ps.focusTitle = 0
+			return
+		}
+		ps.focusTitle--
+		ps.titleIn.Focus()
+		if ps.selectTitle {
+			in.SetTextSelection(0, utf8.RuneCountInString(ps.title))
+		}
+	})
 }
 
 func (a *App) saveTitleSoon() {
 	ps := a.page
+	if ps == nil {
+		return
+	}
 	if ps.titleTimer != nil {
 		ps.titleTimer.Stop()
 	}
@@ -259,37 +444,68 @@ func (a *App) saveTitleSoon() {
 	})
 }
 
-func (a *App) byline(c *ui.Context, p store.Page) {
-	pal := theme.Of(c)
-	who := ""
-	if p.CreatedBy == "" || p.CreatedBy == a.session.UserID {
-		who = a.session.DisplayName
+func (a *App) byline(p store.Page) {
+	a.mountUI()
+	hovered := ui.NewSignal(false)
+	row := ui.Row().Key("byline").Style(style.Gap(8), style.Align(style.Center), style.Wrap(true), style.Margin(0, 0, 22))
+	row.OnHover(func(in bool) { hovered.Set(in) })
+	curPage := func() store.Page {
+		if cur := a.pageByID(p.ID); cur != nil {
+			return *cur
+		}
+		return p
 	}
-	if who == "" {
-		who = locales.PageBylineSomeone()
-	}
-	row := ui.Row(c.Key("byline")).Gap(8).AlignItems(ui.Center).Margin(0, 0, 22).Wrap()
-	hovered := row.Hovered()
 	row.Children(func() {
-		when := locales.PageBylineEditedAt(humanTime(p.UpdatedAt))
-		if a.page.live.Dirty() {
-			when = locales.PageBylineSaving()
+		ui.Text(func() string {
+			a.track()
+			cp := curPage()
+			who := ""
+			if cp.CreatedBy == "" || cp.CreatedBy == a.session.UserID {
+				who = a.session.DisplayName
+			}
+			if who == "" {
+				who = locales.PageBylineSomeone()
+			}
+			return locales.PageBylineCreated(who)
+		}).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+		ui.Text("·").Style(style.TextColor(theme.C.ChartMuted))
+		ui.Text(func() string {
+			a.track()
+			if a.page != nil && a.page.live != nil && a.page.live.Dirty() {
+				return locales.PageBylineSaving()
+			}
+			return locales.PageBylineEditedAt(humanTime(curPage().UpdatedAt))
+		}).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+
+		type shareKind struct {
+			shared bool
+			count  int
 		}
-		ui.Text(c, locales.PageBylineCreated(who)).FontSize(13).TextColor(pal.TextMuted)
-		ui.Text(c, "·").TextColor(pal.ChartMuted)
-		ui.Text(c, when).FontSize(13).TextColor(pal.TextMuted)
-		if a.isShared(p) {
-			ui.Text(c, "·").TextColor(pal.ChartMuted)
-			ui.Text(c, locales.PageBylineSharedWithYou()).FontSize(13).TextColor(pal.TextMuted)
-		} else if n := a.sharedWith(); n > 0 {
-			ui.Text(c, "·").TextColor(pal.ChartMuted)
-			ui.Text(c, locales.PageBylineSharedWith(n)).FontSize(13).TextColor(pal.TextMuted)
-		}
-		a.bylineTags(c, p, hovered)
+		ui.DynamicOn(func() shareKind {
+			a.track()
+			cp := curPage()
+			if a.isShared(cp) {
+				return shareKind{shared: true}
+			}
+			return shareKind{count: a.sharedWith()}
+		}, func(sk shareKind) {
+			switch {
+			case sk.shared:
+				ui.Text("·").Style(style.TextColor(theme.C.ChartMuted))
+				ui.Text(locales.PageBylineSharedWithYou()).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+			case sk.count > 0:
+				ui.Text("·").Style(style.TextColor(theme.C.ChartMuted))
+				ui.Text(locales.PageBylineSharedWith(sk.count)).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+			}
+		})
+		a.bylineTags(p, hovered)
 	})
 }
 
 func (a *App) sharedWith() int {
+	if a.page == nil {
+		return 0
+	}
 	n := 0
 	for _, m := range a.page.members {
 		if m.UserID != a.session.UserID {
@@ -299,50 +515,91 @@ func (a *App) sharedWith() int {
 	return n
 }
 
-func (a *App) bylineTags(c *ui.Context, p store.Page, hovered bool) {
-	pal := theme.Of(c)
+func (a *App) bylineTags(p store.Page, hovered *ui.Signal[bool]) {
 	ps := a.page
-	if ps.tagsEditing {
-		in := ui.TokenField(c.Key("tags"), &ps.tags, a.tagNames()).Label(locales.PageTagsLabel()).
-			FontSize(13).MinWidth(220).AutoFocus()
-		if in.Changed() {
+	ui.Show(func() bool {
+		a.track()
+		return ps != nil && ps.tagsEditing
+	}, func() {
+		tagsSig := ui.NewSignalFunc(slices.Clone(ps.tags), slices.Equal)
+		in := ui.TokenField(tagsSig, func() []string {
+			a.track()
+			return a.tagNames()
+		}).Label(locales.PageTagsLabel()).AutoFocus()
+		in.Element.Key("tags").
+			Style(style.FontSize(13), style.MinWidth(220))
+		ui.WatchFunc(tagsSig.Get, func(v, _ []string) {
+			if slices.Equal(ps.tags, v) {
+				return
+			}
+			ps.tags = slices.Clone(v)
 			if err := a.st.SetPageTags(ps.id, ps.tags); err != nil {
 				a.toast(locales.SidebarCouldNotSave(err.Error()))
 			}
 			if q, err := a.st.Page(ps.id); err == nil {
 				ps.tags = slices.Clone(q.Tags)
+				if !slices.Equal(tagsSig.Peek(), ps.tags) {
+					tagsSig.Set(slices.Clone(ps.tags))
+				}
 			}
-		}
-		switch {
-		case in.Focused():
-			ps.tagsFocused = true
-		case ps.tagsFocused:
-			ps.tagsEditing, ps.tagsFocused = false, false
-		}
-		if in.Shortcut(0, ui.KeyEscape) {
-			ps.tagsEditing, ps.tagsFocused = false, false
-		}
-		return
-	}
-	if len(p.Tags) > 0 {
-		ui.Text(c, "·").TextColor(pal.ChartMuted)
-		for _, t := range p.Tags {
-			if tagButton(c, t).Clicked() {
-				a.showTag(t)
+			a.reload(store.Change{Table: "pages", PageID: ps.id})
+		}, slices.Equal)
+		ui.Watch(in.FocusWithin, func(focused, _ bool) {
+			if focused {
+				ps.tagsFocused = true
+			} else if ps.tagsFocused {
+				ps.tagsEditing, ps.tagsFocused = false, false
+				a.touch()
 			}
+		})
+		in.OnShortcut(0, ui.KeyEscape, func() {
+			ps.tagsEditing, ps.tagsFocused = false, false
+			a.touch()
+		})
+	}, func() {
+		tagsList := func() []string {
+			a.track()
+			if cur := a.pageByID(p.ID); cur != nil {
+				return cur.Tags
+			}
+			return p.Tags
 		}
-	}
-	if !a.canEdit(p.ID) {
-		return
-	}
-	tools(c, func() {
-		b := iconButton(c, "add-tag", "tag", locales.PageAddTag()).Size(24, 24).Padding(4)
-		if !hovered && !b.Focused() {
-			b.Opacity(0)
-		}
-		if b.Clicked() {
-			ps.tags, ps.tagsEditing, ps.tagsFocused = slices.Clone(p.Tags), true, false
-		}
+		ui.Show(func() bool { return len(tagsList()) > 0 }, func() {
+			ui.Text("·").Style(style.TextColor(theme.C.ChartMuted))
+			ui.For(tagsList, func(t string) string { return t }, func(t string) {
+				tag := t
+				tagButton(tag).OnClick(func() {
+					a.showTag(tag)
+				})
+			})
+		})
+		ui.Show(func() bool {
+			a.track()
+			return ps != nil && a.canEdit(p.ID)
+		}, func() {
+			tools(func() {
+				bFocused := ui.NewSignal(false)
+				b := iconButton("add-tag", "tag", locales.PageAddTag())
+				b.Style(
+					style.Width(24), style.Height(24), style.Padding(4),
+					style.Opacity(func() float32 {
+						if hovered.Get() || bFocused.Get() {
+							return 1
+						}
+						return 0
+					}),
+				)
+				b.OnFocus(func(in bool) { bFocused.Set(in) })
+				b.OnClick(func() {
+					curTags := p.Tags
+					if cur := a.pageByID(p.ID); cur != nil {
+						curTags = cur.Tags
+					}
+					ps.tags, ps.tagsEditing, ps.tagsFocused = slices.Clone(curTags), true, false
+					a.touch()
+				})
+			})
+		})
 	})
 }
 
@@ -367,40 +624,54 @@ func (a *App) caretAtEnd() {
 	ed.Focus()
 }
 
-func (a *App) emptyActions(c *ui.Context) {
-	pal := theme.Of(c)
-	ui.Column(c.Key("empty")).Gap(6).Margin(18, 0, 0).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, locales.PageStartWith()).FontSize(12).FontWeight(600).TextColor(pal.TextMuted).Margin(0, 0, 4, 2)
+func (a *App) emptyActions() {
+	a.mountUI()
+	ui.Column().Key("empty").Style(style.Gap(6), style.Align(style.Start), style.Margin(18, 0, 0)).Children(func() {
+		ui.Text(locales.PageStartWith()).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(theme.C.TextMuted), style.Margin(0, 0, 4, 2))
 		row := func(key, icon, label, hint string, fn func(), menu func(m *ui.Menu)) {
-			b := ui.ButtonBase(c.Key(key)).Padding(8, 10).Gap(12).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FillWidth().MaxWidth(420)
-			hovered := b.Hovered()
-			if hovered {
-				b.Background(pal.Hover)
-			}
+			hovered := ui.NewSignal(false)
+			b := ui.ButtonBase().Key(key).Style(
+				style.Padding(8, 10), style.Gap(12), style.Radius(8), style.Align(style.Center),
+				style.Justify(style.Start), style.Width(style.Fill), style.MaxWidth(420),
+				style.Dynamic(func() style.Attr {
+					return style.Hover(style.Background(theme.Of().Hover))
+				}),
+			)
+			b.OnHover(func(in bool) { hovered.Set(in) })
 			b.Children(func() {
-				ui.Box(c).Size(30, 30).Radius(8).Center().Background(pal.Ground).Border(1, pal.Divider).Children(func() {
-					ui.Icon(c, theme.Icon(icon)).FontSize(15).TextColor(pal.Icon)
+				ui.Box().Style(
+					style.Width(30), style.Height(30), style.Radius(8),
+					style.Align(style.Center), style.Justify(style.Center),
+					style.Background(theme.C.Ground), style.BorderWidth(1), style.BorderColor(theme.C.Divider),
+				).Children(func() {
+					ui.Icon(theme.Icon(icon)).Style(style.FontSize(15), style.TextColor(theme.C.Icon))
 				})
-				ui.Column(c).Grow(1).Shrink(1).Children(func() {
-					ui.Text(c, label).FontSize(14).FontWeight(550).TextColor(pal.Text).SingleLine()
-					ui.Text(c, hint).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+				ui.Column().Style(style.Grow(1), style.Shrink(1)).Children(func() {
+					ui.Text(label).Style(style.FontSize(14), style.FontWeight(550), style.TextColor(theme.C.Text), style.SingleLine(true))
+					ui.Text(hint).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted), style.SingleLine(true))
 				})
 				if menu != nil {
-					tools(c, func() {
-						more := iconButton(c, "more", "ellipsis", locales.PageTemplateActions()).Size(24, 24).Padding(4).IgnoreInput(!hovered)
-						if !hovered {
-							more.Opacity(0)
-						}
-						more.PopoverMenuButton(menu, endMenu)
+					tools(func() {
+						more := iconButton("more", "ellipsis", locales.PageTemplateActions()).Style(
+							style.Width(24), style.Height(24), style.Padding(4),
+							style.Opacity(func() float32 {
+								if hovered.Get() {
+									return 1
+								}
+								return 0
+							}),
+						).IgnoreInput(func() bool { return !hovered.Get() })
+						more.Menu(menu)
 					})
 				}
 			})
 			if menu != nil {
 				b.PopoverMenu(menu)
 			}
-			if b.Clicked() {
+			b.OnClick(func() {
 				fn()
-			}
+				a.touch()
+			})
 		}
 		row("draft", "sparkles", locales.PageDraftWithAgent(), locales.PageDraftWithAgentHint(), func() {
 			a.openPageAgent()
@@ -408,47 +679,76 @@ func (a *App) emptyActions(c *ui.Context) {
 		}, nil)
 		row("subpage", "file-plus", locales.PageAddSubpage(), locales.PageAddSubpageHint(), func() { a.addSubpageBlock() }, nil)
 		row("upload", "upload", locales.PageUpload(), locales.PageUploadHint(), func() { a.uploadIntoPage() }, nil)
-		if p := a.pageByID(a.page.id); p != nil && !p.Template {
-			a.templateActions(c, row)
-		}
+		ui.Show(func() bool {
+			a.track()
+			if a.page == nil {
+				return false
+			}
+			p := a.pageByID(a.page.id)
+			return p != nil && !p.Template
+		}, func() {
+			a.templateActions(row)
+		})
 	})
 }
 
-func (a *App) panelToggle(c *ui.Context) {
-	label := locales.PageShowPanel()
-	if a.panelOpen {
-		label = locales.PanelHide()
+func (a *App) panelToggle() {
+	a.mountUI()
+	lbl := func() string {
+		a.track()
+		if a.panelOpen {
+			return locales.PanelHide()
+		}
+		return locales.PageShowPanel()
 	}
-	toggle := iconButton(c, "toggle-panel", "panel-right", label)
-	if a.panelOpen {
-		pal := theme.Of(c)
-		toggle.Background(pal.NavSelected).TextColor(pal.Text)
-	}
-	if toggle.Clicked() {
+	toggle := iconButton("toggle-panel", "panel-right", lbl)
+	toggle.Style(style.Dynamic(func() style.Attr {
+		a.track()
+		if a.panelOpen {
+			pal := theme.Of()
+			return style.Of(style.Background(pal.NavSelected), style.TextColor(pal.Text))
+		}
+		return style.Attr{}
+	}))
+	toggle.OnClick(func() {
 		a.panelOpen = !a.panelOpen
-	}
+		a.touch()
+	})
 }
 
 func (a *App) undoRun(sessID string, run *agents.Run) {
 	if err := a.hub.UndoRun(sessID, run.ID); err != nil {
 		a.toast(locales.PageUndoRunFailed(run.AgentName, err.Error()))
 	}
+	a.touch()
 }
 
 func (a *App) redoRun(sessID string, run *agents.Run) {
 	if err := a.hub.RedoRun(sessID, run.ID); err != nil {
 		a.toast(locales.PageRedoRunFailed(run.AgentName, err.Error()))
 	}
+	a.touch()
 }
 
-func (a *App) runBar(c *ui.Context, run *agents.Run) {
-	pal := theme.Of(c)
+func (a *App) runBar(run *agents.Run) {
+	a.mountUI()
 	if run.Error != "" || a.dialogs.hideRun == run.ID {
 		return
 	}
-	ui.Row(c.Key("run-bar")).Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(18).Padding(6, 6, 6, 14).Gap(10).Radius(10).
-		Background(pal.Inverse).TextColor(pal.OnInverse).Shadow(0, 10, 30, 0, pal.Shadow).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, theme.Icon("sparkles")).FontSize(14)
+	ui.Row().Key("run-bar").Style(
+		style.Attach(style.AnchorBottom, style.AnchorBottom),
+		style.Bottom(18), style.Padding(6, 6, 6, 14), style.Gap(10), style.Radius(10),
+		style.Align(style.Center),
+		style.Dynamic(func() style.Attr {
+			pal := theme.Of()
+			return style.Of(
+				style.Background(pal.Inverse),
+				style.TextColor(pal.OnInverse),
+				style.Shadow(style.BoxShadow{Y: 10, Blur: 30, Color: pal.Shadow}),
+			)
+		}),
+	).Children(func() {
+		ui.Icon(theme.Icon("sparkles")).Style(style.FontSize(14))
 		text := locales.PageRunEdited(run.AgentName, len(uniq(run.BlockIDs())))
 		if len(run.BlockIDs()) == 0 && len(run.Edits) > 0 {
 			text = locales.PageRunDid(run.AgentName, run.Edits[len(run.Edits)-1].Summary)
@@ -456,32 +756,45 @@ func (a *App) runBar(c *ui.Context, run *agents.Run) {
 		if run.Undone {
 			text = locales.PageRunUndone(run.AgentName)
 		}
-		ui.Text(c, text).FontSize(13).FontWeight(500)
-		btn := func(key, label string) bool {
-			b := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, 10).Radius(7).Background(pal.OnInverse.Alpha(0.12))
-			if b.Hovered() {
-				b.Background(pal.OnInverse.Alpha(0.2))
-			}
-			b.Children(func() { ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(pal.OnInverse) })
-			return b.Clicked()
+		ui.Text(text).Style(style.FontSize(13), style.FontWeight(500))
+		btn := func(key, label string, onClick func()) {
+			b := ui.ButtonBase().Key(key).Style(
+				style.Height(26), style.Padding(0, 10), style.Radius(7),
+				style.Dynamic(func() style.Attr {
+					pal := theme.Of()
+					return style.Of(
+						style.Background(pal.OnInverse.Alpha(0.12)),
+						style.Hover(style.Background(pal.OnInverse.Alpha(0.2))),
+					)
+				}),
+			)
+			b.Children(func() {
+				ui.Text(label).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(theme.C.OnInverse))
+			})
+			b.OnClick(onClick)
 		}
-		if !run.Undone && btn("undo-run", locales.CommonUndo()) {
-			a.undoRun(a.page.id, run)
+		if !run.Undone {
+			btn("undo-run", locales.CommonUndo(), func() { a.undoRun(a.page.id, run) })
+		} else {
+			btn("redo-run", locales.PageRedo(), func() { a.redoRun(a.page.id, run) })
 		}
-		if run.Undone && btn("redo-run", locales.PageRedo()) {
-			a.redoRun(a.page.id, run)
-		}
-		x := ui.ButtonBase(c.Key("hide-run")).Size(24, 24).Center().Radius(6).Label(locales.PageDismiss())
-		x.Children(func() { ui.Icon(c, theme.Icon("x")).FontSize(13).TextColor(pal.OnInverse.Alpha(0.7)) })
-		if x.Clicked() {
+		x := ui.ButtonBase().Key("hide-run").Style(style.Width(24), style.Height(24), style.Align(style.Center), style.Justify(style.Center), style.Radius(6)).Label(locales.PageDismiss())
+		x.Children(func() {
+			ui.Icon(theme.Icon("x")).Style(style.FontSize(13), style.TextColor(func() style.Color {
+				return theme.Of().OnInverse.Alpha(0.7)
+			}))
+		})
+		x.OnClick(func() {
 			a.dialogs.hideRun = run.ID
 			clear(a.page.tinted)
-		}
+			a.page.editor.Refresh()
+			a.touch()
+		})
 	})
 }
 
-func (a *App) runningBar(c *ui.Context, s *agents.Session) {
-	pal := theme.Of(c)
+func (a *App) runningBar(s *agents.Session) {
+	a.mountUI()
 	var run *agents.Run
 	for _, r := range s.Runs {
 		if r.Status == "running" || r.Status == "queued" {
@@ -495,17 +808,33 @@ func (a *App) runningBar(c *ui.Context, s *agents.Session) {
 	case run.Surface == "sidebar" && a.panelOpen && a.panelTab == 0 && a.agentScope == 0:
 		return
 	}
-	bar := ui.Row(c.Key("running-bar")).Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(18).Padding(8, 14).Gap(10).Radius(10).
-		Background(pal.Surface).Border(1, pal.AccentSoftBorder).Shadow(0, 10, 30, 0, pal.Shadow).AlignItems(ui.Center)
 	stoppable := run.Stoppable()
+	pad := style.Padding(8, 14)
 	if stoppable {
-		bar.Padding(6, 6, 6, 14)
+		pad = style.Padding(6, 6, 6, 14)
 	}
+	bar := ui.Row().Key("running-bar").Style(
+		style.Attach(style.AnchorBottom, style.AnchorBottom),
+		style.Bottom(18), pad, style.Gap(10), style.Radius(10),
+		style.BorderWidth(1), style.Align(style.Center),
+		style.Dynamic(func() style.Attr {
+			pal := theme.Of()
+			return style.Of(
+				style.Background(pal.Surface),
+				style.BorderColor(pal.AccentSoftBorder),
+				style.Shadow(style.BoxShadow{Y: 10, Blur: 30, Color: pal.Shadow}),
+			)
+		}),
+	)
 	bar.Children(func() {
-		ui.Spinner(c).Size(14, 14)
-		ui.Text(c, runProgress(run, locales.PageAgentWorking(run.AgentName))).FontSize(13).TextColor(pal.Text)
-		if stoppable && button(c, "stop-run", "square-stop", locales.PageStopRun()).Height(26).Clicked() {
-			a.hub.Stop(a.page.id, run.ID)
+		ui.Spinner().Style(style.Width(14), style.Height(14))
+		ui.Text(runProgress(run, locales.PageAgentWorking(run.AgentName))).Style(style.FontSize(13), style.TextColor(theme.C.Text))
+		if stoppable {
+			rID := run.ID
+			button("stop-run", "square-stop", locales.PageStopRun()).Style(style.Height(26)).OnClick(func() {
+				a.hub.Stop(a.page.id, rID)
+				a.touch()
+			})
 		}
 	})
 }
@@ -532,25 +861,39 @@ func uniq(ids []string) []string {
 	return out
 }
 
-func (a *App) pageNotices(c *ui.Context, pageID string) bool {
-	if a.page.live.Unreadable() {
-		notice(c, "warn", "triangle-alert", locales.PageUnreadable(), nil)
-		return true
-	}
-	n := 0
-	for _, cf := range a.conflicts {
-		if cf.PageID == pageID {
-			n++
+type pageNoticeState struct {
+	unreadable bool
+	conflicts  int
+}
+
+func (a *App) pageNotices(pageID string) {
+	a.mountUI()
+	ui.DynamicOn(func() pageNoticeState {
+		a.track()
+		if a.page != nil && a.page.live != nil && a.page.live.Unreadable() {
+			return pageNoticeState{unreadable: true}
 		}
-	}
-	if n == 0 {
-		return false
-	}
-	text := locales.PageConflicts(n)
-	notice(c, "warn", "git-compare", text, func() {
-		if button(c, "review", "", locales.PageReview()).Clicked() {
-			a.openSettings("offline")
+		n := 0
+		for _, cf := range a.conflicts {
+			if cf.PageID == pageID {
+				n++
+			}
+		}
+		return pageNoticeState{conflicts: n}
+	}, func(st pageNoticeState) {
+		switch {
+		case st.unreadable:
+			ui.Column().Style(style.Margin(0, 0, 8)).Children(func() {
+				notice("warn", "triangle-alert", locales.PageUnreadable(), nil)
+			})
+		case st.conflicts > 0:
+			ui.Column().Style(style.Margin(0, 0, 8)).Children(func() {
+				notice("warn", "git-compare", locales.PageConflicts(st.conflicts), func() {
+					button("review", "", locales.PageReview()).OnClick(func() {
+						a.openSettings("offline")
+					})
+				})
+			})
 		}
 	})
-	return true
 }

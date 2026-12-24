@@ -4,7 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-allowed='^github\.com/egoist/mygo/(i18n|internal/i18nlink|internal/l10n|locales/[A-Za-z-]+|ui/markdown/parser)$'
+allowed='^github\.com/egoist/mygo/(i18n|internal/i18nlink|internal/l10n|locales/[A-Za-z-]+|ui/markdown/internal/tablehook|ui/markdown/parser)$'
 
 deps=$(GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -deps ./mobile)
 bad=$(grep -E '^github\.com/(egoist/mygo|ebitengine/purego)($|/)' <<<"$deps" | grep -Ev "$allowed" || true)

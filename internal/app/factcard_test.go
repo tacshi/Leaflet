@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/netimage"
@@ -22,10 +23,10 @@ import (
 func TestAnswerCardFences(t *testing.T) {
 	a := &App{}
 	var o markdown.Options
-	o.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"card": a.chatCard(nil, true)}
+	o.Code = map[string]func(*markdown.CodeBlockView){"card": a.chatCard(nil, true)}
 	md := "The bus:\n\n```card\n{\"layout\": \"figures\", \"icon\": \"bus\", \"title\": \"Citybus B8\", \"facts\": [{\"label\": \"Ride\", \"value\": \"40–50 min\"}, {\"label\": \"Fare\", \"value\": \"HK$18.1\"}], \"sources\": [{\"url\": \"https://example.com/b8\", \"title\": \"Get Around HK\"}]}\n```\n\n```card\n{not a card}\n```\n"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { markdownView(c, md, &o).FontSize(13.5) })
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() { markdownView(md, &o).Style(s.FontSize(13.5)) })
 	}, 600, 500)
 	tt.Frame()
 	tt.Frame()
@@ -51,7 +52,7 @@ func TestCardDialogSaves(t *testing.T) {
 	}
 	d.cardTitle, d.cardLayout, d.cardIcon = "Fees", 0, "bus"
 	d.cardFacts, d.cardSources = "Ride: 40 min\nFare: **HK$18.1**", "not a link"
-	tt := ui.NewTester(func(c *ui.Context) { a.cardDialog(c) }, 900, 900)
+	tt := newTester(t, func() { a.cardDialog() }, 900, 900)
 	tt.Frame()
 	if err := tt.Click("Save card"); err != nil {
 		t.Fatal(err)
@@ -93,11 +94,11 @@ func TestDialogsSaveNothingOnceReadOnly(t *testing.T) {
 	ed.ReadOnly = true
 	for _, save := range []string{"Save card", locales.DialogChartSave()} {
 		a.toasts = nil
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := newTester(t, func() {
 			if save == "Save card" {
-				a.cardDialog(c)
+				a.cardDialog()
 			} else {
-				a.chartDialog(c)
+				a.chartDialog()
 			}
 		}, 900, 900)
 		tt.Frame()
@@ -124,7 +125,7 @@ func TestCardDialogKeepsNoAuthor(t *testing.T) {
 	ed := editor.New(doc.FromBlocks([]*doc.Node{{ID: "c", Type: "card", Data: data}}), &host{a: a})
 	a.dialogs.openCard("c", ed)
 	a.dialogs.cardTitle = "New"
-	tt := ui.NewTester(func(c *ui.Context) { a.cardDialog(c) }, 900, 900)
+	tt := newTester(t, func() { a.cardDialog() }, 900, 900)
 	tt.Frame()
 	if err := tt.Click("Save card"); err != nil {
 		t.Fatal(err)
@@ -160,12 +161,12 @@ func TestCommentCardsFetchNoPicture(t *testing.T) {
 	comment, answer := "https://pictures.invalid/comment-"+stamp+".png", "https://pictures.invalid/answer-"+stamp+".png"
 	a := &App{}
 	var commentMD, answerMD markdown.Options
-	commentMD.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"card": a.chatCard(nil, false)}
-	answerMD.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"card": a.chatCard(func(*ui.Context) float32 { return 400 }, true)}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Gap(20).Children(func() {
-			markdownView(c, fence(comment), &commentMD)
-			markdownView(c, fence(answer), &answerMD)
+	commentMD.Code = map[string]func(*markdown.CodeBlockView){"card": a.chatCard(nil, false)}
+	answerMD.Code = map[string]func(*markdown.CodeBlockView){"card": a.chatCard(func() float32 { return 400 }, true)}
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(20)).Children(func() {
+			markdownView(fence(comment), &commentMD)
+			markdownView(fence(answer), &answerMD)
 		})
 	}, 600, 800)
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
@@ -204,7 +205,7 @@ func TestCardIconsNamed(t *testing.T) {
 	data, _ := doc.CardData(map[string]any{"title": "Stay", "facts": []any{map[string]any{"label": "a", "value": "b"}}})
 	ed := editor.New(doc.FromBlocks([]*doc.Node{{ID: "c", Type: "card", Data: data}}), &host{a: a})
 	a.dialogs.openCard("c", ed)
-	tt := ui.NewTester(func(c *ui.Context) { a.cardDialog(c) }, 900, 900)
+	tt := newTester(t, func() { a.cardDialog() }, 900, 900)
 	tt.Frame()
 	if err := tt.Click("No icon"); err != nil {
 		t.Fatal(err)
@@ -224,9 +225,9 @@ func TestCardIconsNamed(t *testing.T) {
 // A card's source chip tells screen readers the names of its sources.
 func TestSourceChipLabel(t *testing.T) {
 	sources := []doc.CardSource{{URL: "https://en.wikipedia.org/wiki/Bus", Title: "Wikipedia"}, {URL: "https://www.bbc.com/news", Title: "BBC"}}
-	tt := ui.NewTester(func(c *ui.Context) { sourceChip(c, sources) }, 400, 100)
+	tt := newTester(t, func() { sourceChip(sources) }, 400, 100)
 	tt.Frame()
-	if _, ok := tt.Access("Sources: Wikipedia, BBC"); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleMenuButton, "Sources: Wikipedia, BBC"); !ok {
 		t.Errorf("no chip named for its sources in %+v", tt.AccessAll())
 	}
 }

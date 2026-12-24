@@ -13,7 +13,7 @@ require (
 	github.com/caelyreth/untie v0.5.1
 	github.com/coder/websocket v1.8.17
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v0.11.1
+	github.com/egoist/mygo v1.0.0-beta.15
 	github.com/go-text/typesetting v0.3.5
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/spf13/cobra v1.10.2

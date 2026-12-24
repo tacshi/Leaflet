@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/netimage"
@@ -17,147 +18,199 @@ import (
 
 // factCardBlock is a card block of the open page: the card, and while the
 // pointer is on it, a button to edit it where the page can be edited.
-func (a *App) factCardBlock(c *ui.Context, n *doc.Node, width float32) {
-	editable := a.page != nil && !a.page.editor.ReadOnly
-	wrap := ui.Box(c.Key("factcard:" + n.ID)).FillWidth()
-	hovered := wrap.Hovered()
+func (a *App) factCardBlock(n *doc.Node, width float32) {
+	a.ensureMounted()
+	hovered := ui.NewSignal(false)
+	wrap := ui.Box().Key("factcard:" + n.ID).Style(style.Width(style.Fill)).
+		OnHover(func(in bool) { hovered.Set(in) })
 	wrap.Children(func() {
-		a.factCard(c, doc.CardOf(n), width)
-		if editable {
-			shown := map[bool]float32{true: 1, false: 0}[hovered]
-			if barButton(c, "edit", "pencil", locales.EditorEditCard(), shown).Absolute().Top(8).Right(8).Clicked() {
-				a.dialogs.openCard(n.ID, a.page.editor)
-			}
-		}
+		a.factCard(doc.CardOf(n), width)
+		ui.Show(func() bool {
+			a.track()
+			return a.page != nil && !a.page.editor.ReadOnly
+		}, func() {
+			barButton("edit", "pencil", locales.EditorEditCard(), hovered).
+				Style(style.Position(style.Absolute), style.Top(8), style.Right(8)).
+				OnClick(func() {
+					if a.page != nil {
+						a.dialogs.openCard(n.ID, a.page.editor)
+						a.touch()
+					}
+				})
+		})
 	})
 }
 
 // factCard draws a card width wide: as figures, its values large side by
 // side, or as details, a line each beside its picture.
-func (a *App) factCard(c *ui.Context, card doc.Card, width float32) {
-	pal := theme.Of(c)
-	box := ui.Column(c).FillWidth().Padding(14, 16).Gap(10).Radius(10).Border(1, pal.Divider).Background(pal.Surface).
-		Role(ui.RoleGroup).Label(card.Title)
+func (a *App) factCard(card doc.Card, width float32) {
+	a.ensureMounted()
+	box := ui.Column().Style(
+		style.Width(style.Fill), style.Padding(14, 16), style.Gap(10), style.Radius(10),
+		style.BorderWidth(1), style.BorderColor(theme.C.Divider), style.Background(theme.C.Surface),
+	).Role(ui.RoleGroup).Label(card.Title)
 	box.Children(func() {
 		if card.Title != "" || card.Icon != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).PaddingEnd(28).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.PaddingEnd(28)).Children(func() {
 				if card.Icon != "" {
-					ui.Icon(c, theme.Icon(card.Icon)).FontSize(17).TextColor(pal.TextSecondary)
+					ui.Icon(theme.Icon(card.Icon)).Style(style.FontSize(17), style.TextColor(theme.C.TextSecondary))
 				}
-				ui.Text(c, card.Title).FontSize(15).FontWeight(600).TextColor(pal.Text).Grow(1).Shrink(1)
+				ui.Text(card.Title).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(theme.C.Text), style.Grow(1), style.Shrink(1))
 			})
 		}
 		if card.Layout == doc.CardFigures {
-			ui.Row(c).FillWidth().Wrap().Justify(ui.SpaceBetween).Gap(28).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.SpaceBetween), style.Gap(28)).Children(func() {
 				for i, f := range card.Facts {
-					ui.Column(c.Key(i)).Gap(2).MinWidth(96).Children(func() {
+					val := f.Value
+					ui.Column().Key(i).Style(style.Gap(2), style.MinWidth(96)).Children(func() {
 						if f.Label != "" {
-							ui.Text(c, f.Label).FontSize(12.5).TextColor(pal.TextMuted)
+							ui.Text(f.Label).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted))
 						}
-						ui.RichText(c, editor.InlineSpans(f.Value, 24, 700, pal.Text, pal)...).LineHeight(1.25)
+						ui.Spans(func() []ui.Span {
+							theme.FontsChosen()
+							pal := theme.Of()
+							return editor.InlineSpans(val, 24, 700, pal.Text, pal)
+						}).Style(style.LineHeight(1.25))
 					})
 				}
 			})
-			a.cardNote(c, card)
+			a.cardNote(card)
 			return
 		}
 		side := min(max(width*0.26, 96), 190)
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-			if _, failed := a.images.get(c, card.Image, factSide); card.Image != "" && !failed {
-				netimage.Image(c, card.Image, netimage.Options{MaxSide: factSide, Placeholder: pal.Ground}).
-					Size(side, side*5/4).Radius(12).Shrink(0)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Start)).Children(func() {
+			if card.Image != "" {
+				imgURL := card.Image
+				ui.Show(func() bool {
+					_, failed := a.images.get(imgURL, factSide)
+					return !failed
+				}, func() {
+					netimage.Image(imgURL, netimage.Options{MaxSide: factSide, Placeholder: style.Palette.Surface}).
+						Key("img:"+imgURL).
+						Style(style.Width(side), style.Height(side*5/4), style.Radius(12), style.NoShrink(true))
+				})
 			}
-			ui.Column(c).Grow(1).Shrink(1).Gap(6).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(6)).Children(func() {
 				for i, f := range card.Facts {
 					line := f.Value
 					if f.Label != "" {
 						line = doc.EscapeInline(f.Label) + doc.FactSeparator(f.Label) + f.Value
 					}
-					ui.RichText(c.Key(i), editor.InlineSpans(line, 14, 400, pal.Text, pal)...).FillWidth().LineHeight(1.5)
+					ui.Spans(func() []ui.Span {
+						theme.FontsChosen()
+						pal := theme.Of()
+						return editor.InlineSpans(line, 14, 400, pal.Text, pal)
+					}).Key(i).Style(style.Width(style.Fill), style.LineHeight(1.5))
 				}
-				a.cardNote(c, card)
+				a.cardNote(card)
 			})
 		})
 	})
 }
 
 // cardNote is a card's note, muted, and a chip for its sources.
-func (a *App) cardNote(c *ui.Context, card doc.Card) {
+func (a *App) cardNote(card doc.Card) {
 	if card.Note == "" && len(card.Sources) == 0 {
 		return
 	}
-	pal := theme.Of(c)
-	ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(6), style.Align(style.Center)).Children(func() {
 		if card.Note != "" {
-			ui.RichText(c.Key("note"), editor.InlineSpans(card.Note, 12.5, 400, pal.TextMuted, pal)...).Shrink(1)
+			note := card.Note
+			ui.Spans(func() []ui.Span {
+				theme.FontsChosen()
+				pal := theme.Of()
+				return editor.InlineSpans(note, 12.5, 400, pal.TextMuted, pal)
+			}).Key("note").Style(style.Shrink(1))
 		}
-		sourceChip(c, card.Sources)
+		sourceChip(card.Sources)
 	})
 }
 
 // sourceChip names a card's first source, and how many more there are:
 // a click opens the one, or a menu of them all.
-func sourceChip(c *ui.Context, sources []doc.CardSource) {
+func sourceChip(sources []doc.CardSource) {
 	if len(sources) == 0 {
 		return
 	}
-	pal := theme.Of(c)
 	names := make([]string, len(sources))
 	for i, s := range sources {
 		names[i] = doc.SourceName(s)
 	}
-	chip := ui.ButtonBase(c.Key("sources")).Height(20).Padding(0, 8).Gap(4).Radius(999).Background(pal.Ground).
-		TextColor(pal.TextMuted).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Label(locales.CardSourcesLabel(strings.Join(names, locales.CardSourcesSeparator()))).Tooltip(strings.Join(names, "\n"))
-	if chip.Hovered() {
-		chip.Background(pal.Hover.Over(pal.Ground)).TextColor(pal.Text)
-	}
+	chip := ui.ButtonBase().Key("sources").Style(
+		style.Height(20), style.Padding(0, 8), style.Gap(4), style.Radius(999),
+		style.Align(style.Center), style.Cursor(style.CursorPointer),
+		style.Dynamic(func() style.Attr {
+			pal := theme.Of()
+			return style.Of(
+				style.Background(pal.Ground),
+				style.TextColor(pal.TextMuted),
+				style.Hover(style.Background(pal.Hover.Over(pal.Ground)), style.TextColor(pal.Text)),
+			)
+		}),
+	).Label(func() string {
+		return locales.CardSourcesLabel(strings.Join(names, locales.CardSourcesSeparator()))
+	}).Tooltip(strings.Join(names, "\n"))
 	chip.Children(func() {
-		ui.Text(c, names[0]).FontSize(11.5).SingleLine().Ellipsis("…").MaxWidth(150)
+		ui.Text(names[0]).Style(style.FontSize(11.5), style.SingleLine(true), style.Ellipsis("…"), style.MaxWidth(150))
 		if len(sources) > 1 {
-			ui.Textf(c, "+%d", len(sources)-1).FontSize(11.5)
+			ui.Textf("+%d", len(sources)-1).Style(style.FontSize(11.5))
 		}
 	})
 	if len(sources) == 1 {
-		if chip.Clicked() {
+		chip.OnClick(func() {
 			openLink(sources[0].URL)
-		}
+		})
 		return
 	}
 	chip.PopoverMenuButton(func(m *ui.Menu) {
 		for i, s := range sources {
-			if m.Item(names[i]).Subtitle(doc.SiteName(s.URL)).Chosen() {
+			m.Item(names[i]).Subtitle(doc.SiteName(s.URL)).OnClick(func() {
 				openLink(s.URL)
-			}
+			})
 		}
 	})
 }
 
+type chatCardState struct {
+	open bool
+	code string
+	w    float32
+}
+
 // chatCard draws a ```card fence of an agent's answer or a comment as the
-// card it holds, once its fence closes, width(c) wide; one that holds none
+// card it holds, once its fence closes, width() wide; one that holds none
 // shows as the code it is. Without picture the card leaves its picture out,
 // as a comment's does: anyone the page's public link reaches can write one,
 // and its picture would be fetched from where they say as the thread shows.
 // A card without its picture takes no width, so width may then be nil.
-func (a *App) chatCard(width func(*ui.Context) float32, picture bool) func(*ui.Context, *markdown.CodeBlockView) {
-	return func(c *ui.Context, b *markdown.CodeBlockView) {
-		if b.Open {
-			shimmer(c, locales.HostSlashCard(), 13)
-			return
-		}
-		n, ok := doc.CardNodeFromJSON(b.Code())
-		if !ok {
-			markdown.DefaultCodeBlock(c, b)
-			return
-		}
-		card := doc.CardOf(n)
-		var w float32
-		if !picture {
-			card.Image = ""
-		} else if width != nil {
-			w = width(c)
-		}
-		a.factCard(c, card, w)
+func (a *App) chatCard(width func() float32, picture bool) func(*markdown.CodeBlockView) {
+	return func(b *markdown.CodeBlockView) {
+		a.ensureMounted()
+		ui.DynamicOn(func() chatCardState {
+			if b.Open() {
+				return chatCardState{open: true}
+			}
+			st := chatCardState{code: b.Code()}
+			if picture && width != nil {
+				st.w = width()
+			}
+			return st
+		}, func(st chatCardState) {
+			if st.open {
+				shimmer(locales.HostSlashCard(), 13)
+				return
+			}
+			n, ok := doc.CardNodeFromJSON(st.code)
+			if !ok {
+				markdown.DefaultCodeBlock(b)
+				return
+			}
+			card := doc.CardOf(n)
+			if !picture {
+				card.Image = ""
+			}
+			a.factCard(card, st.w)
+		})
 	}
 }
 
@@ -256,49 +309,88 @@ func (d *dialogs) openCard(id string, ed *editor.Editor) {
 	}
 	d.cardIcon, d.cardTitle, d.cardImage, d.cardNote = card.Icon, card.Title, card.Image, card.Note
 	d.cardFacts, d.cardSources = menu.CardFactsText(card), menu.CardSourcesText(card)
+	d.touch()
 }
 
-func (a *App) cardDialog(c *ui.Context) {
-	pal := theme.Of(c)
+func (a *App) cardDialog() {
+	a.ensureMounted()
 	d := &a.dialogs
-	dialog(c, &d.cardOpen, 560, func() {
-		dialogHeader(c, locales.DialogCardTitle(), locales.DialogCardSubtitle(), &d.cardOpen)
-		ui.Column(c).Padding(0, 20, 20).Gap(12).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Segmented(c.Key("layout"), &d.cardLayout, locales.DialogCardFigures(), locales.DialogCardDetails())
-				ui.Spacer(c)
-				icon, label := "", locales.DialogCardNoIcon()
-				if d.cardIcon != "" {
-					icon, label = d.cardIcon, locales.DialogCardIcon()
+	dialog(&d.cardOpen, 560, func() {
+		dialogHeader(locales.DialogCardTitle(), locales.DialogCardSubtitle(), &d.cardOpen)
+		layoutSig := bindPtr(a, &d.cardLayout)
+		factsSig := bindPtr(a, &d.cardFacts)
+		sourcesSig := bindPtr(a, &d.cardSources)
+		ui.Column().Style(style.Padding(0, 20, 20), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Segmented(layoutSig, locales.DialogCardFigures(), locales.DialogCardDetails()).Key("layout")
+				ui.Spacer()
+				iconText := func() string {
+					a.track()
+					if d.cardIcon != "" {
+						return locales.DialogCardIcon()
+					}
+					return locales.DialogCardNoIcon()
 				}
-				withIcon(c, ui.Button(c.Key("icon"), "").Label(locales.DialogCardIcon()), icon, label).
-					PopoverMenuButton(func(m *ui.Menu) {
-						if m.Item(locales.DialogCardNoIcon()).Radio(d.cardIcon == "").Chosen() {
-							d.cardIcon = ""
-						}
-						m.Separator()
-						for _, name := range doc.CardIcons {
-							if m.Item(cardIconLabel(name)).Icon(cardMenuIcon(name)).Radio(d.cardIcon == name).Chosen() {
-								d.cardIcon = name
-							}
-						}
-					}, endMenu)
+				iconBtn := ui.Button("").Key("icon").Label(iconText)
+				iconBtn.Children(func() {
+					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Show(func() bool {
+							a.track()
+							return d.cardIcon != ""
+						}, func() {
+							ui.Icon(func() *ui.SVG {
+								a.track()
+								if d.cardIcon == "" {
+									return theme.Icon("info")
+								}
+								return theme.Icon(d.cardIcon)
+							}).Style(style.FontSize(14))
+						})
+						ui.Text(iconText).Style(style.SingleLine(true))
+					})
+				})
+				iconBtn.Menu(func(m *ui.Menu) {
+					cur := d.cardIcon
+					m.Item(locales.DialogCardNoIcon()).Radio(cur == "").OnClick(func() {
+						d.cardIcon = ""
+						a.touch()
+					})
+					m.Separator()
+					for _, name := range doc.CardIcons {
+						m.Item(cardIconLabel(name)).Icon(cardMenuIcon(name)).Radio(cur == name).OnClick(func() {
+							d.cardIcon = name
+							a.touch()
+						})
+					}
+				})
 			})
-			field(c, "title", &d.cardTitle, locales.DialogFieldTitle())
-			if d.cardLayout == 1 {
-				field(c, "image", &d.cardImage, locales.DialogCardPicture())
-			}
-			ui.TextArea(c.Key("facts"), &d.cardFacts).Height(140).FontSize(13).Placeholder(locales.DialogCardFacts())
-			field(c, "note", &d.cardNote, locales.DialogCardNote())
-			ui.TextArea(c.Key("sources"), &d.cardSources).Height(70).FontSize(12.5).Placeholder(locales.DialogCardSources())
-			if d.cardError != "" {
-				ui.Text(c, d.cardError).FontSize(12.5).TextColor(pal.DangerText)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
+			field("title", &d.cardTitle, locales.DialogFieldTitle())
+			ui.Show(func() bool {
+				return layoutSig.Get() == 1
+			}, func() {
+				field("image", &d.cardImage, locales.DialogCardPicture())
+			})
+			ui.TextArea(factsSig).Placeholder(locales.DialogCardFacts()).Key("facts").Style(style.Height(140), style.FontSize(13))
+			field("note", &d.cardNote, locales.DialogCardNote())
+			ui.TextArea(sourcesSig).Placeholder(locales.DialogCardSources()).Key("sources").Style(style.Height(70), style.FontSize(12.5))
+			ui.Show(func() bool {
+				a.track()
+				return d.cardError != ""
+			}, func() {
+				ui.Text(func() string {
+					a.track()
+					return d.cardError
+				}).Style(style.FontSize(12.5), style.TextColor(theme.C.DangerText))
+			})
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				button("cancel", "", locales.CommonCancel()).OnClick(func() {
 					d.cardOpen = false
-				}
-				if primary(c, "save", "", locales.DialogCardSave()).Clicked() && a.canSaveIn(d.cardEditor) {
+					a.touch()
+				})
+				primary("save", "", locales.DialogCardSave()).OnClick(func() {
+					if !a.canSaveIn(d.cardEditor) {
+						return
+					}
 					layout := doc.CardDetails
 					if d.cardLayout == 0 {
 						layout = doc.CardFigures
@@ -310,6 +402,7 @@ func (a *App) cardDialog(c *ui.Context) {
 					data, err := menu.CardFromText(layout, d.cardIcon, d.cardTitle, image, d.cardFacts, d.cardNote, d.cardSources)
 					if err != nil {
 						d.cardError = err.Error()
+						a.touch()
 						return
 					}
 					id := d.cardID
@@ -322,7 +415,8 @@ func (a *App) cardDialog(c *ui.Context) {
 						}
 					})
 					d.cardOpen = false
-				}
+					a.touch()
+				})
 			})
 		})
 	})

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -22,8 +23,8 @@ func longPage(t testing.TB, n int) (*Editor, *ui.Tester, []*doc.Node) {
 		nodes = append(nodes, newText("paragraph", doc.Delta{{Text: fmt.Sprintf("line %d", i)}}))
 	}
 	e.Content.Children = nodes
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { e.View(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { e.View() })
 	}, 600, 400)
 	tt.Frame()
 	e.PlaceCaret(nodes[0].ID, 0)
@@ -173,23 +174,27 @@ func TestSameTextKeepsItsLayout(t *testing.T) {
 	e, tt, nodes := longPage(t, 3)
 	n := nodes[1]
 	n.SetDelta(doc.Delta{{Text: "some "}, {Text: "bold", Attrs: doc.Attrs{Bold: true}}})
+	e.Refresh()
 	tt.Frame()
 	l, lk := e.layouts[n.ID], e.looks[n.ID]
 	n.SetDelta(doc.Delta{{Text: "some "}, {Text: "bold", Attrs: doc.Attrs{Bold: true}}})
 	if e.layoutOf(n) != nil {
 		t.Error("a layout of the text before stands for the text now, unread")
 	}
+	e.Refresh()
 	tt.Frame()
 	if e.layouts[n.ID] != l || e.looks[n.ID] != lk {
 		t.Error("the same text laid out again")
 	}
 	n.SetDelta(doc.Delta{{Text: "some "}, {Text: "bold", Attrs: doc.Attrs{Italic: true}}})
+	e.Refresh()
 	tt.Frame()
 	if e.layouts[n.ID] == l {
 		t.Error("another format kept the layout")
 	}
 	n.Set("level", 2)
 	l = e.layouts[n.ID]
+	e.Refresh()
 	tt.Frame()
 	if e.layouts[n.ID] == l {
 		t.Error("other data kept the layout")
@@ -206,20 +211,23 @@ func TestFoldsFollowThePage(t *testing.T) {
 	}
 	nodes[1].Type = "heading"
 	nodes[1].Data["collapsed"] = true
+	e.Refresh()
 	tt.Frame()
 	if !e.hid[nodes[2].ID] || !e.hid[nodes[5].ID] || e.hid[nodes[1].ID] {
 		t.Errorf("folded: %v", e.hid)
 	}
 	nodes[4].Type, nodes[4].Data["level"] = "heading", 1
+	e.Refresh()
 	tt.Frame()
 	if !e.hid[nodes[3].ID] || e.hid[nodes[4].ID] || e.hid[nodes[5].ID] {
 		t.Errorf("a heading ending the section: %v", e.hid)
 	}
 	nodes[0].Children = []*doc.Node{nodes[5]}
 	e.Content.Children = slices.Clone(nodes[:5])
+	e.Refresh()
 	tt.Frame()
-	if e.depths[nodes[5].ID] != 1 || e.hid[nodes[5].ID] {
-		t.Errorf("moved under the first: depth %d, hidden %v", e.depths[nodes[5].ID], e.hid[nodes[5].ID])
+	if e.shaped.depths[nodes[5].ID] != 1 || e.hid[nodes[5].ID] {
+		t.Errorf("moved under the first: depth %d, hidden %v", e.shaped.depths[nodes[5].ID], e.hid[nodes[5].ID])
 	}
 	if !e.HasBlock(nodes[5].ID) {
 		t.Error("the block moved is gone")

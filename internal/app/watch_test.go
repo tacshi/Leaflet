@@ -35,6 +35,11 @@ func watchApp(t *testing.T) (*App, *mcp.Server, store.Page) {
 	}
 	be := remote.New(remote.Config(), st)
 	a := &App{st: st, backend: be, sync: syncsvc.New(st, be), session: st.Session(), settings: st.Settings()}
+	t.Cleanup(func() {
+		if a.page != nil && a.page.live != nil {
+			a.page.live.Close()
+		}
+	})
 	a.reloadAll()
 	a.startWatch()
 	s := mcp.NewServer(st, "test")
@@ -122,6 +127,11 @@ func TestActivityBeforeTheAppStartedDoesNotShow(t *testing.T) {
 	}
 	be := remote.New(remote.Config(), st)
 	a := &App{st: st, backend: be, sync: syncsvc.New(st, be), session: st.Session(), settings: st.Settings()}
+	t.Cleanup(func() {
+		if a.page != nil && a.page.live != nil {
+			a.page.live.Close()
+		}
+	})
 	a.reloadAll()
 	a.startWatch()
 	a.agentsEdited()

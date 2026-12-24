@@ -1,10 +1,12 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/store"
@@ -23,79 +25,121 @@ func (a *App) tagNames() []string {
 }
 
 func (a *App) showTag(tag string) {
+	a.ensureUI()
 	for _, t := range a.tagCounts() {
 		if strings.EqualFold(t.Name, tag) {
-			a.tagTree.Open.Add("tag:" + t.Name)
+			a.tagOpen.Add("tag:" + t.Name)
 		}
 	}
 	a.showSidebar(tabTags)
+	a.touch()
 }
 
-func (a *App) tagsTree(c *ui.Context) {
-	pal := theme.Of(c)
-	tags := a.tagCounts()
-	if len(tags) == 0 {
-		ui.Text(c, locales.SidebarNoTags()).FontSize(13).TextColor(pal.TextMuted).Padding(2, 18).Grow(1)
-		return
-	}
-	roots := make([]string, 0, len(tags))
-	counts := map[string]int{}
-	for _, t := range tags {
-		roots = append(roots, "tag:"+t.Name)
-		counts[t.Name] = t.Count
-	}
-	children := func(key string) []string {
-		tag, ok := strings.CutPrefix(key, "tag:")
-		if !ok {
-			return nil
+func (a *App) tagsTree() {
+	a.mountUI()
+	openTagPageKey := func() string {
+		if a.route.Kind != "page" {
+			return ""
 		}
-		var out []string
-		for _, p := range a.library().Tagged(tag) {
-			out = append(out, "tagged:"+p.ID+"|"+tag)
-		}
-		return out
-	}
-	s := &a.tagTree
-	if a.tagIn.follows(a.route.Kind + ":" + a.route.ID) {
-		a.tagRow = -1
-		for i := 0; i < s.Rows(); i++ {
-			if id, _ := taggedPage(s.Item(i)); a.route.Kind == "page" && id == a.route.ID {
-				a.tagRow = i
-				break
+		if cur := a.tagSel.Peek(); cur != "" {
+			if id, ok := taggedPage(cur); ok && id == a.route.ID {
+				_, tag, _ := strings.Cut(cur, "|")
+				if a.tagOpen.PeekHas("tag:" + tag) {
+					return cur
+				}
 			}
 		}
-	}
-	s.List.Selected = &a.tagRow
-	s.List.KeepAccent = true // as the Pages tab's tree
-	s.List.Label = func(i int) string {
-		key := s.Item(i)
-		if tag, ok := strings.CutPrefix(key, "tag:"); ok {
-			return tag
+		for _, t := range a.tagCounts() {
+			if !a.tagOpen.PeekHas("tag:" + t.Name) {
+				continue
+			}
+			for _, p := range a.library().Tagged(t.Name) {
+				if p.ID == a.route.ID {
+					return "tagged:" + p.ID + "|" + t.Name
+				}
+			}
 		}
-		id, _ := taggedPage(key)
-		return a.pageTitleOf(id)
+		return ""
 	}
-	opened := s.Open.Len()
-	list := ui.Outline(c, s, roots, children, func(key string) { a.tagItem(c, key, counts) }).Grow(1).Padding(0, 8, 12)
-	pressed, clicked := a.tagIn.after(list)
-	submitted := list.Submitted()
-	if (list.Changed() || submitted) && s.Open.Len() == opened && a.tagRow >= 0 && a.tagRow < s.Rows() {
-		key := s.Item(a.tagRow)
-		if id, ok := taggedPage(key); ok {
-			a.openPage(id)
-		} else if !pressed && !submitted {
-		} else if s.Open.Has(key) {
-			s.Open.Remove(key)
-		} else {
-			s.Open.Add(key)
+	syncSel := func() {
+		want := openTagPageKey()
+		if a.tagSel.Peek() != want {
+			a.tagSel.Set(want)
 		}
 	}
-	if clicked && clickedOff(s, a.tagRow, func(key string) bool { _, ok := taggedPage(key); return ok }) {
-		a.tagRow = openRow(s, roots, children, func(key string) bool {
-			id, ok := taggedPage(key)
-			return ok && a.route.Kind == "page" && id == a.route.ID
+	ui.Watch(func() Route {
+		a.track()
+		return a.route
+	}, func(_, _ Route) {
+		syncSel()
+	})
+	ui.WatchFunc(func() []string {
+		return a.tagOpen.Keys()
+	}, func(_, _ []string) {
+		if !a.tagIn.focused {
+			syncSel()
+		}
+	}, slices.Equal)
+
+	ui.Show(func() bool {
+		a.track()
+		return len(a.tagCounts()) == 0
+	}, func() {
+		ui.Text(locales.SidebarNoTags()).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted), style.Padding(2, 18), style.Grow(1))
+	}, func() {
+		roots := func() []string {
+			a.track()
+			tags := a.tagCounts()
+			out := make([]string, 0, len(tags))
+			for _, t := range tags {
+				out = append(out, "tag:"+t.Name)
+			}
+			return out
+		}
+		children := func(key string) []string {
+			tag, ok := strings.CutPrefix(key, "tag:")
+			if !ok {
+				return nil
+			}
+			a.track()
+			tagged := a.library().Tagged(tag)
+			out := make([]string, 0, len(tagged))
+			for _, p := range tagged {
+				out = append(out, "tagged:"+p.ID+"|"+tag)
+			}
+			return out
+		}
+		list := ui.Tree(roots, func(k string) string { return k }, children, func(key string, r ui.TreeRow) {
+			a.tagItem(key, r, syncSel)
+		}).Expanded(a.tagOpen).Select(a.tagSel).
+			RowLabel(func(key string) string {
+				a.track()
+				if tag, ok := strings.CutPrefix(key, "tag:"); ok {
+					return tag
+				}
+				id, _ := taggedPage(key)
+				return a.pageTitleOf(id)
+			}).Style(style.Grow(1), style.Padding(0, 8, 12))
+		list.KeepAccent() // as the Pages tab's tree
+
+		a.tagIn.observe(list.Element, syncSel)
+		list.OnChange(func() {
+			key := a.tagSel.Peek()
+			if id, ok := taggedPage(key); ok {
+				a.openPage(id)
+			} else if strings.HasPrefix(key, "tag:") && a.tagIn.byPointer {
+				a.tagOpen.Toggle(key)
+				syncSel()
+			}
 		})
-	}
+		list.OnActivate(func(key string) {
+			if id, ok := taggedPage(key); ok {
+				a.openPage(id)
+			} else if strings.HasPrefix(key, "tag:") && !a.tagIn.byPointer {
+				a.tagOpen.Toggle(key)
+			}
+		})
+	})
 }
 
 func taggedPage(key string) (string, bool) {
@@ -104,63 +148,120 @@ func taggedPage(key string) (string, bool) {
 	return id, ok
 }
 
-func (a *App) tagItem(c *ui.Context, key string, counts map[string]int) {
-	pal := theme.Of(c)
-	row := ui.Row(c.Key("item:" + key)).Grow(1).Height(26).Gap(6).AlignItems(ui.Center)
-	hovered := row.Hovered()
-	accent := onAccent(c, &a.tagTree, a.tagRow, key)
-	if tag, ok := strings.CutPrefix(key, "tag:"); ok {
-		t := c.Theme()
-		band := tagColor(tag).Alpha(0.1)
-		lead, pad := t.Space(2)+t.Space(4)+t.Space(1), t.Space(1)
-		row.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X - lead, Y: r.Y - pad + 1, W: r.W + lead + t.Space(2), H: r.H + 2*pad - 2}, band, t.Radius)
-		})
-		name, count := tagColor(tag).Mix(pal.Text, 0.35), pal.TextMuted
-		if accent {
-			name, count = pal.OnAccent, pal.OnAccent.Alpha(0.75)
+func (a *App) tagCountOf(tag string) int {
+	for _, t := range a.tagCounts() {
+		if t.Name == tag {
+			return t.Count
 		}
+	}
+	return 0
+}
+
+func (a *App) tagItem(key string, r ui.TreeRow, syncSel func()) {
+	c := ui.Current()
+	hovered := ui.NewSignal(false)
+	row := ui.Row().Key("item:"+key).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Height(26), style.Gap(6), style.Align(style.Center))
+	row.OnHover(func(in bool) { hovered.Set(in) })
+	accent := func() bool { return r.Selected() }
+
+	if tag, ok := strings.CutPrefix(key, "tag:"); ok {
+		band := tagColor(tag).Alpha(0.1)
+		row.Draw(func(p *ui.Painter, rc ui.Rect) {
+			t := ui.Untrack(c.Theme)
+			lead, pad := t.Space(2)+t.Space(4)+t.Space(1), t.Space(1)
+			p.Fill(ui.Rect{X: rc.X - lead, Y: rc.Y - pad + 1, W: rc.W + lead + t.Space(2), H: rc.H + 2*pad - 2}, band, t.Radius)
+		})
 		row.Children(func() {
-			ui.Text(c, tag).FontSize(13.5).FontWeight(600).TextColor(name).SingleLine()
-			ui.Spacer(c)
-			tools(c, func() {
-				b := iconButton(c, "more", "ellipsis", locales.TagActions()).Size(22, 22).Padding(3).IgnoreInput(!hovered)
-				if accent {
-					b.TextColor(pal.OnAccent)
-				}
-				if !hovered {
-					b.Opacity(0)
-				}
+			ui.Text(tag).Style(
+				style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true),
+				style.TextColor(func() style.Color {
+					pal := theme.Of()
+					if accent() {
+						return pal.OnAccent
+					}
+					return tagColor(tag).Mix(pal.Text, 0.35)
+				}),
+			)
+			ui.Spacer()
+			tools(func() {
+				b := iconButton("more", "ellipsis", locales.TagActions()).Style(
+					style.Width(22), style.Height(22), style.Padding(3),
+					style.Dynamic(func() style.Attr {
+						if accent() {
+							return style.TextColor(theme.Of().OnAccent)
+						}
+						return style.Attr{}
+					}),
+					style.Opacity(func() float32 {
+						if hovered.Get() {
+							return 1
+						}
+						return 0
+					}),
+				).IgnoreInput(func() bool { return !hovered.Get() })
 				b.PopoverMenuButton(func(m *ui.Menu) { a.tagMenu(m, tag) })
 			})
-			ui.Text(c, strconv.Itoa(counts[tag])).FontSize(12).TextColor(count).Padding(0, 4)
+			ui.Text(func() string {
+				a.track()
+				return strconv.Itoa(a.tagCountOf(tag))
+			}).Style(
+				style.FontSize(12), style.Padding(0, 4),
+				style.TextColor(func() style.Color {
+					pal := theme.Of()
+					if accent() {
+						return pal.OnAccent.Alpha(0.75)
+					}
+					return pal.TextMuted
+				}),
+			)
 		})
 		row.PopoverMenu(func(m *ui.Menu) { a.tagMenu(m, tag) })
+		r.Element().OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Mods == 0 && a.tagSel.Peek() == key {
+				a.tagOpen.Toggle(key)
+				syncSel()
+			}
+		})
 		return
 	}
 	id, _ := taggedPage(key)
-	p := a.pageByID(id)
-	if p == nil {
-		return
+	pageTitle := func() string {
+		a.track()
+		if p := a.pageByID(id); p != nil {
+			return p.DisplayTitle()
+		}
+		return ""
 	}
 	row.Children(func() {
-		ui.Icon(c, theme.Icon("file-text")).FontSize(15)
-		title := cutTip(ui.Text(c, p.DisplayTitle()).FontSize(13.5).Grow(1).SingleLine(), p.DisplayTitle())
-		if p.Title == "" && !accent {
-			title.TextColor(pal.TextMuted)
+		ui.Icon(theme.Icon("file-text")).Style(style.FontSize(15))
+		cutTipFunc(ui.Text(pageTitle).Style(
+			style.FontSize(13.5), style.Grow(1), style.SingleLine(true),
+			style.Dynamic(func() style.Attr {
+				a.track()
+				p := a.pageByID(id)
+				if p != nil && p.Title == "" && !accent() {
+					return style.TextColor(theme.Of().TextMuted)
+				}
+				return style.Attr{}
+			}),
+		), pageTitle)
+	})
+	row.PopoverMenu(func(m *ui.Menu) {
+		if p := a.pageByID(id); p != nil {
+			a.pageMenu(m, *p, false)
 		}
 	})
-	row.PopoverMenu(func(m *ui.Menu) { a.pageMenu(m, *p, false) })
 }
 
 func (a *App) tagMenu(m *ui.Menu, tag string) {
-	if m.Item(locales.TagRenameEllipsis()).Chosen() {
+	m.Item(locales.TagRenameEllipsis()).OnClick(func() {
 		a.dialogs.openRenameTag(tag)
-	}
+		a.touch()
+	})
 	m.Separator()
-	if m.Item(locales.TagDelete()).Danger().Chosen() {
+	m.Item(locales.TagDelete()).Danger().OnClick(func() {
 		a.deleteTag(tag)
-	}
+	})
 }
 
 func (a *App) deleteTag(tag string) {
@@ -176,6 +277,9 @@ func (a *App) deleteTag(tag string) {
 				return
 			}
 		}
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -183,13 +287,15 @@ func (d *dialogs) openRenameTag(tag string) {
 	d.tagOpen, d.tagOld, d.tagName, d.tagSelect = true, tag, tag, true
 }
 
-func (a *App) tagDialog(c *ui.Context) {
+func (a *App) tagDialog() {
+	a.mountUI()
 	d := &a.dialogs
-	dialog(c, &d.tagOpen, 380, func() {
-		dialogHeader(c, locales.DialogTagRename(), locales.DialogTagRenameSubtitle(), &d.tagOpen)
-		ui.Column(c).Padding(0, 20, 20).Gap(14).Children(func() {
-			in := field(c, "name", &d.tagName, locales.DialogTagName()).AutoFocus()
-			if d.tagSelect && in.Focused() {
+	dialog(&d.tagOpen, 380, func() {
+		dialogHeader(locales.DialogTagRename(), locales.DialogTagRenameSubtitle(), &d.tagOpen)
+		ui.Column().Style(style.Padding(0, 20, 20), style.Gap(14)).Children(func() {
+			in := field("name", &d.tagName, locales.DialogTagName())
+			in.AutoFocus()
+			if d.tagSelect {
 				d.tagSelect = false
 				in.SetTextSelection(0, utf8.RuneCountInString(d.tagName))
 			}
@@ -201,19 +307,21 @@ func (a *App) tagDialog(c *ui.Context) {
 				if _, err := a.st.RenameTag(d.tagOld, tags[0]); err != nil {
 					a.toast(locales.SidebarCouldNotSave(err.Error()))
 				}
-				a.tagTree.Open.Add("tag:" + tags[0])
+				a.tagOpen.Add("tag:" + tags[0])
 				d.tagOpen = false
+				a.touch()
 			}
-			if in.Submitted() {
+			in.OnSubmit(func() {
 				save()
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
+			})
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				button("cancel", "", locales.CommonCancel()).OnClick(func() {
 					d.tagOpen = false
-				}
-				if primary(c, "save", "", locales.CommonRename()).Clicked() {
+					a.touch()
+				})
+				primary("save", "", locales.CommonRename()).OnClick(func() {
 					save()
-				}
+				})
 			})
 		})
 	})

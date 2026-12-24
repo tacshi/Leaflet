@@ -11,6 +11,7 @@ import (
 	"leaflet/internal/doc"
 	"leaflet/internal/recording"
 	"leaflet/internal/store"
+	"leaflet/internal/theme"
 )
 
 func TestOutlineAndBlockLinks(t *testing.T) {
@@ -36,7 +37,7 @@ func TestOutlineAndBlockLinks(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	a.panelOpen, a.panelTab = true, 2
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	for _, h := range []string{"Goals", "Design"} {
 		if _, ok := tt.Find(h); !ok {
@@ -103,10 +104,8 @@ func TestOutlineScrollsHeadingToTop(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	a.panelOpen, a.panelTab = true, 2
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		a.view(c)
+	tt := newTester(t, func() {
+		a.view()
 	}, 1300, 700)
 	tt.Frame()
 	if err := tt.Click("Products"); err != nil {
@@ -117,7 +116,7 @@ func TestOutlineScrollsHeadingToTop(t *testing.T) {
 	}
 	ed := a.page.editor
 	top, ok := ed.BlockTop("h1")
-	viewTop := a.page.view.Bounds(ctx).Y
+	viewTop := a.page.view.Bounds().Y
 	if !ok || viewTop == 0 || top-viewTop < 0 || top-viewTop > 2*scrollMargin {
 		t.Errorf("Products is %v below the top of the page at %v (shown %v)", top-viewTop, viewTop, ok)
 	}
@@ -135,8 +134,8 @@ func TestOutlineScrollsHeadingToTop(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		tt.Frame()
 	}
-	if ed.Focused() || a.page.outlineRow != 0 || ed.Caret().ID != "h0" {
-		t.Errorf("after Down, Up, Up: page focused %v, row %d, caret in %s", ed.Focused(), a.page.outlineRow, ed.Caret().ID)
+	if ed.Focused() || a.page.outlineSel == nil || a.page.outlineSel.Peek() != "h0" || ed.Caret().ID != "h0" {
+		t.Errorf("after Down, Up, Up: page focused %v, sel %v, caret in %s", ed.Focused(), a.page.outlineSel, ed.Caret().ID)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -163,10 +162,8 @@ func TestGoToBlockHoldsAsThePageGrows(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		a.view(c)
+	tt := newTester(t, func() {
+		a.view()
 	}, 1300, 700)
 	tt.Frame()
 	a.goToBlock("p40", false)
@@ -175,7 +172,7 @@ func TestGoToBlockHoldsAsThePageGrows(t *testing.T) {
 	}
 	below := func() float32 {
 		top, _ := a.page.editor.BlockTop("p40")
-		return top - a.page.view.Bounds(ctx).Y
+		return top - a.page.view.Bounds().Y
 	}
 	grow := func(id string) {
 		a.page.editor.SetData(id, "delta", doc.Delta{{Text: strings.Repeat("A picture's worth of words. ", 200)}}.JSON())
@@ -187,9 +184,9 @@ func TestGoToBlockHoldsAsThePageGrows(t *testing.T) {
 	if d := below(); d < 0 || d > 2*scrollMargin {
 		t.Errorf("the block went %v below the top of the page as the page above it grew", d)
 	}
-	view := a.page.view.Bounds(ctx)
-	tt.Move(view.X+view.W/2, view.Y+view.H/2)
-	tt.Scroll(view.X+view.W/2, view.Y+view.H/2, 0, -100)
+	view := a.page.view.Bounds()
+	tt.MoveTo(ui.Point{X: view.X + view.W/2, Y: view.Y + view.H/2})
+	tt.Scroll(ui.Point{X: view.X + view.W/2, Y: view.Y + view.H/2}, 0, -100)
 	tt.Frame()
 	was := below()
 	grow("p1")
@@ -205,7 +202,7 @@ func TestSidebarSplit(t *testing.T) {
 	a.settings.SidebarOpen, a.settings.TextSize = true, 16
 	a.sidebarW = 260
 	a.route = Route{Kind: "home"}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 700)
+	tt := newTester(t, func() { a.view() }, 1200, 700)
 	tt.Frame()
 	clickOn(t, tt, "Divider")
 	tt.Key(0, ui.KeyRight)
@@ -240,7 +237,7 @@ func TestBlockLinkOpensToggle(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	a.openBlock(p.ID, "kid")
 	for i := 0; i < 3; i++ {
@@ -254,6 +251,7 @@ func TestBlockLinkOpensToggle(t *testing.T) {
 		t.Errorf("toggles closed %v %v, still to scroll to %q", c.Find("outer").Bool("collapsed"), c.Find("tog").Bool("collapsed"), a.page.scrollTo)
 	}
 	a.page.scrollTo = "nowhere"
+	a.touch()
 	for i := 0; i <= scrollWaitMax; i++ {
 		tt.Frame()
 	}
@@ -274,7 +272,7 @@ func TestGoToBlockKeepsAgentTint(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	a.goToBlock("p2", true)
 	tt.Frame()
@@ -302,5 +300,78 @@ func TestGoToBlockKeepsAgentTint(t *testing.T) {
 	tt.Advance(2 * blockLit)
 	if !a.page.tinted["p1"] {
 		t.Error("the agent run's tint went")
+	}
+}
+
+func TestAppReactiveInvariants(t *testing.T) {
+	a := templatesApp(t)
+	a.rec = recording.NewController(a.st, a.backend)
+	a.hub = agents.NewHub(a.st, a.backend, a)
+	a.settings.SidebarOpen, a.settings.TextSize = true, 16
+	h1 := &doc.Node{ID: "h1", Type: "heading"}
+	h1.SetDelta(doc.Delta{{Text: "Architecture"}})
+	h1.Set("level", 1)
+	p1, err := a.st.CreatePage(store.NewPageOptions{
+		Title:   "Design",
+		Tags:    []string{"eng"},
+		Content: doc.FromBlocks([]*doc.Node{h1, textNode("Details here.")}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := a.st.CreatePage(store.NewPageOptions{
+		Title:   "Notes",
+		Content: doc.FromBlocks([]*doc.Node{textNode("Second page.")}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.reloadAll()
+	a.openPage(p1.ID)
+	a.panelOpen, a.panelTab = true, 0
+
+	tt := newTester(t, func() { a.view() }, 1300, 800)
+	tt.Frame()
+
+	for _, tab := range []int{1, 2, 0} {
+		a.panelTab = tab
+		a.touch()
+		tt.Frame()
+	}
+
+	a.openPage(p2.ID)
+	tt.Frame()
+	a.openPage(p1.ID)
+	tt.Frame()
+
+	a.settingsOpen = true
+	a.touch()
+	tt.Frame()
+	a.settingsOpen = false
+	a.touch()
+	tt.Frame()
+
+	a.settings.SidebarOpen = false
+	a.touch()
+	tt.Frame()
+	a.settings.SidebarOpen = true
+	a.touch()
+	tt.Frame()
+
+	theme.Look(true, "forest")
+	tt.Frame()
+	theme.Look(false, "")
+	tt.Frame()
+
+	remakesBefore := len(tt.Remakes())
+	statsBefore := tt.Stats()
+	tt.Frame()
+	for _, r := range tt.Remakes()[remakesBefore:] {
+		if r.Remade() {
+			t.Errorf("idle frame remade %s (%d nodes, %s)", r.At, r.Made, r.Cause)
+		}
+	}
+	if got := tt.Stats().Made - statsBefore.Made; got != 0 {
+		t.Errorf("idle frame made %d nodes", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents"
@@ -31,51 +32,72 @@ func (s *signInState) leave() {
 	s.busy = false
 }
 
-func (a *App) signInView(c *ui.Context) {
-	pal := theme.Of(c)
+func (a *App) signInView() {
+	a.mountUI()
 	s := &a.signIn
-	a.titleBar(c, func() { ui.Spacer(c) })
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(64, 24).Children(func() {
-			ui.Column(c).Width(380).Gap(16).Children(func() {
-				ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Image(c, supabaseLogo()).Size(42, 44)
-					ui.Text(c, locales.SigninTitle()).FontSize(22).FontWeight(700).TextColor(pal.Text).Margin(10, 0, 0)
-					ui.Text(c, locales.SigninSubtitle()).FontSize(13.5).TextColor(pal.TextMuted).TextAlign(ui.Center)
+	a.titleBar(func() { ui.Spacer() })
+	ui.ScrollView().Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(64, 24)).Children(func() {
+			ui.Column().Style(style.Width(380), style.Gap(16)).Children(func() {
+				ui.Column().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Image(supabaseLogo()).Style(style.Width(42), style.Height(44))
+					ui.Text(locales.SigninTitle()).Style(style.FontSize(22), style.FontWeight(700), style.TextColor(theme.C.Text), style.Margin(10, 0, 0))
+					ui.Text(locales.SigninSubtitle()).Style(style.FontSize(13.5), style.TextColor(theme.C.TextMuted), style.TextAlign(style.Center))
 				})
-				if a.session.SignedIn {
+				ui.Show(func() bool {
+					a.track()
+					return a.session.SignedIn
+				}, func() {
 					// Signed in, there is nothing to sign in to here: a sign-in would replace the account in use.
-					who := locales.SettingsSignedIn()
-					if a.session.Email != "" {
-						who = locales.SettingsSignedInAs(a.session.Email)
-					}
-					notice(c, "ok", "check", who, nil)
-					return
-				}
-				if !a.hasServer() {
-					notice(c, "info", "info", locales.SigninNoServer(), nil)
-					return
-				}
-				if a.backend.Fixed() {
-					a.emailCodeForm(c)
-				} else {
-					a.supabaseSignIn(c)
-				}
-				if s.err != "" {
-					notice(c, "danger", "circle-alert", s.err, nil)
-				}
-				if s.info != "" {
-					notice(c, "ok", "check", s.info, nil)
-				}
-				ui.Divider(c)
-				if button(c, "local", "laptop", locales.SigninContinueLocal()).Clicked() {
-					a.cancelSupabase()
-					s.leave()
-					a.back()
-					if a.route.Kind == "signin" {
-						a.show(Route{Kind: "home"})
-					}
-				}
+					notice("ok", "check", func() string {
+						a.track()
+						if a.session.Email != "" {
+							return locales.SettingsSignedInAs(a.session.Email)
+						}
+						return locales.SettingsSignedIn()
+					}, nil)
+				}, func() {
+					ui.Show(func() bool {
+						a.track()
+						return !a.hasServer()
+					}, func() {
+						notice("info", "info", locales.SigninNoServer(), nil)
+					}, func() {
+						if a.backend.Fixed() {
+							a.emailCodeForm()
+						} else {
+							a.supabaseSignIn()
+						}
+						ui.Show(func() bool {
+							a.track()
+							return s.err != ""
+						}, func() {
+							notice("danger", "circle-alert", func() string {
+								a.track()
+								return s.err
+							}, nil)
+						})
+						ui.Show(func() bool {
+							a.track()
+							return s.info != ""
+						}, func() {
+							notice("ok", "check", func() string {
+								a.track()
+								return s.info
+							}, nil)
+						})
+						ui.Divider()
+						button("local", "laptop", locales.SigninContinueLocal()).OnClick(func() {
+							a.cancelSupabase()
+							s.leave()
+							a.back()
+							if a.route.Kind == "signin" {
+								a.show(Route{Kind: "home"})
+							}
+							a.touch()
+						})
+					})
+				})
 			})
 		})
 	})
@@ -86,6 +108,9 @@ func (a *App) runAuth(fn func() (*store.User, error)) {
 	s.busy, s.err, s.info = true, "", ""
 	s.run++
 	run := s.run
+	if a.revSig != nil {
+		a.touch()
+	}
 	go func() {
 		user, err := fn()
 		a.update(func() {
@@ -105,94 +130,114 @@ func (a *App) runAuth(fn func() (*store.User, error)) {
 	}()
 }
 
-func (a *App) supabaseSignIn(c *ui.Context) {
-	pal := theme.Of(c)
-	busy := func(text string) {
-		ui.Row(c.Key("busy")).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Padding(8, 0).Children(func() {
-			ui.Spinner(c).Size(16, 16)
-			ui.Text(c, text).FontSize(13.5).TextColor(pal.TextMuted)
+func (a *App) supabaseSignIn() {
+	busy := func(text func() string) {
+		ui.Row().Key("busy").Style(style.Gap(10), style.Align(style.Center), style.Justify(style.Center), style.Padding(8, 0)).Children(func() {
+			ui.Spinner().Style(style.Width(16), style.Height(16))
+			ui.Text(text).Style(style.FontSize(13.5), style.TextColor(theme.C.TextMuted))
 		})
-		ui.Row(c.Key("cancel-row")).Justify(ui.Center).Children(func() {
-			if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
+		ui.Row().Key("cancel-row").Style(style.Justify(style.Center)).Children(func() {
+			button("cancel", "", locales.CommonCancel()).OnClick(func() {
 				a.cancelSupabase()
-			}
+			})
 		})
 	}
-	switch a.supa.step {
-	case "":
-		if tip := a.supabaseTip(); tip != "" {
-			ui.Column(c.Key("supabase-tip")).FillWidth().Tooltip(tip).Children(func() {
-				primary(c, "supabase", "", locales.SigninContinueSupabase()).FillWidth().Disabled(true)
+	ui.DynamicOn(func() string {
+		a.track()
+		return a.supa.step
+	}, func(step string) {
+		switch step {
+		case "":
+			ui.DynamicOn(func() string {
+				a.track()
+				return a.supabaseTip()
+			}, func(tip string) {
+				if tip != "" {
+					ui.Column().Key("supabase-tip").Style(style.Width(style.Fill)).Tooltip(tip).Children(func() {
+						primary("supabase", "", locales.SigninContinueSupabase()).Style(style.Width(style.Fill)).Disabled(true)
+					})
+				} else {
+					primary("supabase", "", locales.SigninContinueSupabase()).Style(style.Width(style.Fill)).OnClick(func() {
+						a.signInWithSupabase()
+					})
+				}
 			})
-		} else if primary(c, "supabase", "", locales.SigninContinueSupabase()).FillWidth().Clicked() {
-			a.signInWithSupabase()
-		}
-		ui.Row(c).Gap(6).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, locales.SigninNoSupabase()).FontSize(13).TextColor(pal.TextMuted)
-			ui.Link(c, locales.SigninCreateSupabase(), supabaseSignUp).FontSize(13)
-		})
-	case stepBrowser:
-		busy(locales.SigninWaitingBrowser())
-		if a.supa.link != "" {
-			ui.Row(c).Gap(6).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locales.SigninNewOrg()).FontSize(13).TextColor(pal.TextMuted)
-				ui.Link(c, locales.SigninReopenBrowser(), a.supa.link).FontSize(13)
+			ui.Row().Style(style.Gap(6), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+				ui.Text(locales.SigninNoSupabase()).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+				ui.Link(locales.SigninCreateSupabase(), supabaseSignUp).Style(style.FontSize(13))
 			})
+		case stepBrowser:
+			busy(func() string { return locales.SigninWaitingBrowser() })
+			ui.DynamicOn(func() string {
+				a.track()
+				return a.supa.link
+			}, func(link string) {
+				if link != "" {
+					ui.Row().Style(style.Gap(6), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+						ui.Text(locales.SigninNewOrg()).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+						ui.Link(locales.SigninReopenBrowser(), link).Style(style.FontSize(13))
+					})
+				}
+			})
+		case stepFinding:
+			busy(func() string { return locales.SigninFindingProject() })
+		case stepChoose:
+			a.projectChoice()
+		case stepCreating:
+			busy(func() string { return locales.SigninCreatingProject() })
+		case stepStarting:
+			busy(func() string { return locales.SigninStartingProject() })
+		case stepSetup:
+			busy(func() string {
+				a.track()
+				if a.supa.all > 0 {
+					return locales.SigninSettingUpSteps(a.supa.done, a.supa.all)
+				}
+				return locales.SigninSettingUp()
+			})
+		case stepSigning:
+			busy(func() string { return locales.SigninSigningIn() })
 		}
-	case stepFinding:
-		busy(locales.SigninFindingProject())
-	case stepChoose:
-		a.projectChoice(c)
-	case stepCreating:
-		busy(locales.SigninCreatingProject())
-	case stepStarting:
-		busy(locales.SigninStartingProject())
-	case stepSetup:
-		if a.supa.all > 0 {
-			busy(locales.SigninSettingUpSteps(a.supa.done, a.supa.all))
-		} else {
-			busy(locales.SigninSettingUp())
-		}
-	case stepSigning:
-		busy(locales.SigninSigningIn())
-	}
+	})
 }
 
 const supabaseSignUp = "https://supabase.com/dashboard/sign-up"
 
-func (a *App) projectChoice(c *ui.Context) {
+func (a *App) projectChoice() {
 	f := &a.supa.found
-	label(c, locales.SigninChooseProject())
-	card(c, "projects", func() {
+	label(locales.SigninChooseProject())
+	card("projects", func() {
 		row := 0
 		for _, p := range f.Projects {
-			settingRow(c, "p-"+p.Ref, p.Name, p.Ref+" · "+p.Region, row == 0, func() {
-				if button(c, "use", "", locales.SigninUseProject()).Clicked() {
-					a.chooseProject(&p)
-				}
+			proj := p
+			settingRow("p-"+proj.Ref, proj.Name, proj.Ref+" · "+proj.Region, row == 0, func() {
+				button("use", "", locales.SigninUseProject()).OnClick(func() {
+					a.chooseProject(&proj)
+				})
 			})
 			row++
 		}
 		for _, p := range f.Unfinished {
+			proj := p
 			desc := locales.SigninProjectNotSetUp()
-			if p.Status == "INACTIVE" {
+			if proj.Status == "INACTIVE" {
 				desc = locales.SigninProjectPaused()
 			}
-			settingRow(c, "u-"+p.Ref, p.Name, desc, row == 0, func() {
-				if button(c, "setup", "", locales.SigninSetUpProject()).Clicked() {
-					a.chooseProject(&p)
-				}
+			settingRow("u-"+proj.Ref, proj.Name, desc, row == 0, func() {
+				button("setup", "", locales.SigninSetUpProject()).OnClick(func() {
+					a.chooseProject(&proj)
+				})
 			})
 			row++
 		}
 		desc := locales.SigninNewProjectDesc()
-		settingRow(c, "new", locales.SigninNewProject(), desc, row == 0, func() {
+		settingRow("new", locales.SigninNewProject(), desc, row == 0, func() {
 			if len(f.Orgs) > 1 {
 				slugs := make([]string, len(f.Orgs))
 				for i, o := range f.Orgs {
 					slugs[i] = o.Slug
 				}
-				selectBox(c, "org", &a.supa.org, slugs, func(slug string) string {
+				selectBox("org", &a.supa.org, slugs, func(slug string) string {
 					for _, o := range f.Orgs {
 						if o.Slug == slug {
 							return o.Name
@@ -201,39 +246,64 @@ func (a *App) projectChoice(c *ui.Context) {
 					return slug
 				}, 160)
 			}
-			if primary(c, "create", "", locales.SigninCreateProject()).Disabled(a.supa.org == "").Clicked() {
+			primary("create", "", locales.SigninCreateProject()).Disabled(func() bool {
+				a.track()
+				return a.supa.org == ""
+			}).OnClick(func() {
 				a.chooseProject(nil)
-			}
+			})
 		})
 	})
 }
 
-func (a *App) emailCodeForm(c *ui.Context) {
-	pal := theme.Of(c)
+func (a *App) emailCodeForm() {
+	a.mountUI()
 	s := &a.signIn
-	email := field(c, "email", &s.email, locales.CommonEmail()).Disabled(s.sent)
-	if !s.sent {
-		email.AutoFocus()
-		if primary(c, "send", "", locales.SigninSendCode()).Disabled(s.busy).Clicked() {
+	field("email", &s.email, locales.CommonEmail()).Disabled(func() bool {
+		a.track()
+		return s.sent
+	}).AutoFocus()
+	ui.Show(func() bool {
+		a.track()
+		return !s.sent
+	}, func() {
+		primary("send", "", locales.SigninSendCode()).Disabled(func() bool {
+			a.track()
+			return s.busy
+		}).OnClick(func() {
 			a.doSendCode()
-		}
-		return
-	}
-	if field(c, "code", &s.code, locales.SigninCode()).AutoFocus().Submitted() && !s.busy {
-		a.doVerify()
-	}
-	if primary(c, "verify", "", locales.CommonSignIn()).Disabled(s.busy).Clicked() {
-		a.doVerify()
-	}
-	ui.Row(c).Gap(6).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-		if button(c, "resend", "", locales.SigninResendCode()).Disabled(s.busy).Clicked() {
-			a.doSendCode()
-		}
-		ui.Text(c, "·").FontSize(13).TextColor(pal.TextMuted)
-		if button(c, "change", "", locales.SigninChangeEmail()).Disabled(s.busy).Clicked() {
-			s.leave()
-			s.sent, s.code, s.err, s.info = false, "", "", ""
-		}
+		})
+	}, func() {
+		codeIn := field("code", &s.code, locales.SigninCode())
+		codeIn.OnSubmit(func() {
+			if !s.busy {
+				a.doVerify()
+			}
+		})
+		codeIn.AutoFocus()
+		primary("verify", "", locales.CommonSignIn()).Disabled(func() bool {
+			a.track()
+			return s.busy
+		}).OnClick(func() {
+			a.doVerify()
+		})
+		ui.Row().Style(style.Gap(6), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+			button("resend", "", locales.SigninResendCode()).Disabled(func() bool {
+				a.track()
+				return s.busy
+			}).OnClick(func() {
+				a.doSendCode()
+			})
+			ui.Text("·").Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+			button("change", "", locales.SigninChangeEmail()).Disabled(func() bool {
+				a.track()
+				return s.busy
+			}).OnClick(func() {
+				s.leave()
+				s.sent, s.code, s.err, s.info = false, "", "", ""
+				a.touch()
+			})
+		})
 	})
 }
 
@@ -243,6 +313,9 @@ func (a *App) doSendCode() {
 	s.busy, s.err, s.info = true, "", ""
 	s.run++
 	run := s.run
+	if a.revSig != nil {
+		a.touch()
+	}
 	var err error
 	a.offMain(func() { err = a.backend.SendCode(email) }, func() {
 		if s.run != run {
@@ -251,10 +324,16 @@ func (a *App) doSendCode() {
 		s.busy = false
 		if err != nil {
 			s.err = err.Error()
+			if a.revSig != nil {
+				a.touch()
+			}
 			return
 		}
 		s.sent, s.code = true, ""
 		s.info = locales.SigninCodeSent()
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -270,6 +349,9 @@ func (a *App) signedIn(user *store.User) {
 	}
 	if n := a.lostBySigningIn(user); n > 0 {
 		a.signIn.asking, a.signIn.lost = user, n
+		if a.revSig != nil {
+			a.touch()
+		}
 		return
 	}
 	a.useAccount(user, false)
@@ -293,6 +375,9 @@ func (a *App) useAccount(user *store.User, drop bool) {
 	// keeps the iCloud sync it turned off once it is done.
 	a.leaving = true
 	a.pageEditable()
+	if a.revSig != nil {
+		a.touch()
+	}
 	c := a.core()
 	var err error
 	a.offMain(func() { err = c.UseAccount(user, drop) }, func() {
@@ -300,6 +385,9 @@ func (a *App) useAccount(user *store.User, drop bool) {
 		a.pageEditable()
 		c.KeepICloud(c.Sync.ICloudOn())
 		a.usedAccount(user, replaces, err)
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -307,6 +395,9 @@ func (a *App) usedAccount(user *store.User, replaces bool, err error) {
 	if err != nil {
 		if errors.Is(err, store.ErrUnsynced) {
 			a.signIn.asking, a.signIn.lost = user, a.st.PendingCount()
+			if a.revSig != nil {
+				a.touch()
+			}
 			return
 		}
 		go a.backend.SignOut()
@@ -331,20 +422,31 @@ func (a *App) usedAccount(user *store.User, replaces bool, err error) {
 	a.sync.Kick()
 }
 
-func (a *App) signInAlert(c *ui.Context) {
+func (a *App) signInAlert() {
+	a.mountUI()
 	s := &a.signIn
-	user := s.asking
-	if user == nil {
-		return
-	}
-	open := true
-	if confirmDestructive(c, &open, locales.SigninAnyway(), locales.SigninRemovesUnsynced(s.lost, user.Email), locales.CommonSignIn()) {
-		s.asking = nil
-		a.useAccount(user, true)
-		return
-	}
-	if !open {
-		s.asking, s.lost = nil, 0
-		go a.backend.SignOut()
-	}
+	confirmAlert(
+		func() bool { return s.asking != nil },
+		locales.SigninAnyway(),
+		func() string {
+			a.track()
+			if s.asking == nil {
+				return ""
+			}
+			return locales.SigninRemovesUnsynced(s.lost, s.asking.Email)
+		},
+		locales.CommonSignIn(),
+		func() {
+			if user := s.asking; user != nil {
+				s.asking = nil
+				a.useAccount(user, true)
+			}
+		},
+		func() {
+			if s.asking != nil {
+				s.asking, s.lost = nil, 0
+				go a.backend.SignOut()
+			}
+		},
+	)
 }

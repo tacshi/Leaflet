@@ -7,6 +7,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -15,6 +16,34 @@ import (
 	"leaflet/internal/rules"
 	"leaflet/internal/theme"
 )
+
+type textFont struct {
+	family     string
+	size       float32
+	lineHeight float32
+	weight     int
+	italic     bool
+}
+
+func (f textFont) attr() mygostyle.Attr {
+	var attrs []mygostyle.Attr
+	if f.family != "" {
+		attrs = append(attrs, mygostyle.Font(f.family))
+	}
+	if f.size > 0 {
+		attrs = append(attrs, mygostyle.FontSize(f.size))
+	}
+	if f.weight > 0 {
+		attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(f.weight)))
+	}
+	if f.italic {
+		attrs = append(attrs, mygostyle.Italic(true))
+	}
+	if f.lineHeight > 0 {
+		attrs = append(attrs, mygostyle.LineHeight(f.lineHeight))
+	}
+	return mygostyle.Of(attrs...)
+}
 
 type blockLayout struct {
 	kind    string
@@ -25,11 +54,12 @@ type blockLayout struct {
 	text    textID
 	runs    doc.Delta
 	pal     *theme.Palette
+	spans   []ui.Span
 	layout  *ui.TextLayout
 	x, y, h float32
-	font    ui.Font
+	font    textFont
 	// shown tells which formulas show their source (shownMath), and maths
-	// are the ones typeset, each where its first character is.
+	// are the ones typeset, each keyed by its first rune index.
 	shown string
 	maths map[int]typeset
 }
@@ -111,31 +141,31 @@ func (e *Editor) lookOf(n *doc.Node) *look {
 	return l
 }
 
-func (e *Editor) style(n *doc.Node) (font ui.Font, top, bottom float32) {
+func (e *Editor) style(n *doc.Node) (font textFont, top, bottom float32) {
 	size := e.Size
 	lk := e.lookOf(n)
-	font = ui.Font{Family: lk.family, Size: size, LineHeight: lk.leading}
+	font = textFont{family: lk.family, size: size, lineHeight: lk.leading}
 	top, bottom = 3, 3
 	switch n.Type {
 	case "heading":
-		font.Weight, font.LineHeight = 650, 0
+		font.weight, font.lineHeight = 650, 0
 		switch n.Int("level", 1) {
 		case 1:
-			font.Size, top, bottom = size*1.75, 22, 6
+			font.size, top, bottom = size*1.75, 22, 6
 		case 2:
-			font.Size, top, bottom = size*1.4, 18, 4
+			font.size, top, bottom = size*1.4, 18, 4
 		case 3:
-			font.Size, top, bottom = size*1.18, 14, 2
+			font.size, top, bottom = size*1.18, 14, 2
 		default:
-			font.Size, top, bottom = size*1.05, 10, 2
+			font.size, top, bottom = size*1.05, 10, 2
 		}
 	case "quote":
-		font.Italic = true
+		font.italic = true
 		top, bottom = 6, 6
 	case "bulleted_list", "numbered_list", "todo_list":
 		top, bottom = 2, 2
 	case "code":
-		font.Family, font.Size, font.LineHeight = lk.code, size*0.8, 1.5
+		font.family, font.size, font.lineHeight = lk.code, size*0.8, 1.5
 		top, bottom = codeMargin+codeBar, codePad+codeMargin
 	case "callout":
 		top, bottom = calloutMargin+calloutPad, calloutPad+calloutMargin
@@ -166,7 +196,7 @@ func markerWidth(n *doc.Node) float32 {
 	return 0
 }
 
-func (e *Editor) spans(n *doc.Node, pal *theme.Palette, font ui.Font) ([]ui.Span, map[int]typeset) {
+func (e *Editor) spans(n *doc.Node, pal *theme.Palette, font textFont) ([]ui.Span, map[int]typeset) {
 	if n.Type == "code" {
 		return codeSpans(n.Delta().Plain(), n.Str("language"), font, pal), nil
 	}
@@ -175,12 +205,10 @@ func (e *Editor) spans(n *doc.Node, pal *theme.Palette, font ui.Font) ([]ui.Span
 	code := theme.CodeFamily(d.Plain())
 	var out []ui.Span
 	var maths map[int]typeset
-	at, units := 0, 0
+	at := 0
 	for _, r := range d {
 		start := at
 		at += utf8.RuneCountInString(r.Text)
-		first := units
-		units += utf16Len(r.Text)
 		if f, ok := e.typesetMath(n, r, start, at, font); ok {
 			ink := pal.Text
 			switch {
@@ -192,56 +220,87 @@ func (e *Editor) spans(n *doc.Node, pal *theme.Palette, font ui.Font) ([]ui.Span
 			if maths == nil {
 				maths = map[int]typeset{}
 			}
-			maths[first] = typeset{f, ink, start}
+			maths[start] = typeset{f, ink, start}
 			// The source stays in the line, so that every place in it is
 			// where it is in the page: its first character is as large as
 			// the formula, and the rest take no room.
 			head, rest := r.Text[:1], r.Text[1:]
 			out = append(out, ui.Span{Text: head, ObjectWidth: f.Width, ObjectHeight: f.Ascent, ObjectDescent: f.Descent})
 			if rest != "" {
-				out = append(out, ui.Span{Text: rest, Size: 0.01, Color: ui.Transparent, NoLetterSpacing: true})
+				out = append(out, ui.Span{Text: rest, Style: mygostyle.Of(mygostyle.FontSize(0.01), mygostyle.LetterSpacing(0), mygostyle.TextColor(mygostyle.Transparent))})
 			}
 			continue
 		}
-		s := ui.Span{Text: r.Text}
+		var attrs []mygostyle.Attr
+		var fg, bg, dec mygostyle.Color
+		var weight int
+		var radius float32
+		var under, strike, italic bool
 		if r.Attrs.Bold {
-			s.Weight = 700
+			weight = 700
 		}
 		if r.Attrs.Italic {
-			s.Italic = true
+			italic = true
 		}
 		if r.Attrs.Under {
-			s.Underline = true
+			under = true
 		}
 		if r.Attrs.Strike || muted {
-			s.Strikethrough = true
+			strike = true
 		}
 		if muted {
-			s.Color = pal.TextMuted
+			fg = pal.TextMuted
 		}
 		if r.Attrs.Code || r.Attrs.Math {
-			s.Font = code
-			s.Size = font.Size * 0.86
-			s.Background = pal.Code
-			s.Radius = 4
+			attrs = append(attrs, mygostyle.Font(code), mygostyle.FontSize(font.size*0.86))
+			bg = pal.Code
+			radius = 4
 		}
 		if r.Attrs.Href != "" {
-			s.Color = pal.Accent
-			s.Underline = true
-			s.DecorationColor = pal.AccentSoftBorder
+			fg = pal.Accent
+			under = true
+			dec = pal.AccentSoftBorder
 		}
 		if r.Attrs.Color != "" {
-			s.Color = textColor(r.Attrs.Color, pal)
+			fg = textColor(r.Attrs.Color, pal)
 		}
 		if r.Attrs.Background != "" {
-			s.Background = hexColor(r.Attrs.Background)
+			bg = hexColor(r.Attrs.Background)
 		}
 		if r.Attrs.Mention != nil {
-			s.Color = pal.AccentText
-			s.Weight = 600
-			s.Background = pal.AccentSoft
-			s.Radius = 4
-			s.Underline = false
+			fg = pal.AccentText
+			weight = 600
+			bg = pal.AccentSoft
+			radius = 4
+			under = false
+		}
+		if weight > 0 {
+			attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)))
+		}
+		if italic {
+			attrs = append(attrs, mygostyle.Italic(true))
+		}
+		if under {
+			attrs = append(attrs, mygostyle.Underline(true))
+		}
+		if strike {
+			attrs = append(attrs, mygostyle.Strikethrough(true))
+		}
+		if fg.IsSet() {
+			attrs = append(attrs, mygostyle.TextColor(fg))
+		}
+		if bg.IsSet() {
+			attrs = append(attrs, mygostyle.Background(bg))
+		}
+		if radius > 0 {
+			attrs = append(attrs, mygostyle.Radius(radius))
+		}
+		if dec.IsSet() {
+			attrs = append(attrs, mygostyle.DecorationColor(dec))
+		}
+		s := ui.Span{Text: r.Text}
+		if len(attrs) > 0 {
+			s.Style = mygostyle.Of(attrs...)
 		}
 		out = append(out, s)
 	}
@@ -254,24 +313,14 @@ func (e *Editor) spans(n *doc.Node, pal *theme.Palette, font ui.Font) ([]ui.Span
 // A typeset formula stands in the line in place of its source.
 type typeset struct {
 	formula *mathtex.Formula
-	ink     ui.Color
-	// at counts the characters before it, where the layout's own place
-	// for it counts UTF-16 units.
-	at int
-}
-
-func utf16Len(s string) int {
-	n := 0
-	for _, c := range s {
-		n += utf16.RuneLen(c)
-	}
-	return n
+	ink     mygostyle.Color
+	at      int
 }
 
 // typesetMath lays out the formula of a run, from start to end in its
 // block, unless it shows its source: where the caret or the selection is at
 // it, and where it is no formula yet.
-func (e *Editor) typesetMath(n *doc.Node, r doc.Run, start, end int, font ui.Font) (*mathtex.Formula, bool) {
+func (e *Editor) typesetMath(n *doc.Node, r doc.Run, start, end int, font textFont) (*mathtex.Formula, bool) {
 	if !r.Attrs.Math || r.Attrs.Mention != nil || e.mathOpen(n.ID, start, end) {
 		return nil, false
 	}
@@ -281,7 +330,7 @@ func (e *Editor) typesetMath(n *doc.Node, r doc.Run, start, end int, font ui.Fon
 			return nil, false
 		}
 	}
-	return mathtex.Layout(r.Text, font.Size)
+	return mathtex.Layout(r.Text, font.size)
 }
 
 // mathOpen tells whether the caret or an end of the selection is at the
@@ -370,13 +419,13 @@ func (e *Editor) layout(n *doc.Node, pal *theme.Palette) *blockLayout {
 		runs = n.Delta()
 	}
 	spans, maths := e.spans(n, pal, font)
-	tl := ui.ShapeRichTextWith(spans, font, ui.TextShape{Width: width, Pretty: pretty})
-	_, h := tl.Size()
+	tl := ui.ShapeRichTextWith(spans, font.attr(), ui.TextShape{Width: width, Pretty: pretty})
+	h := tl.Height
 	if h == 0 {
-		h = font.Size * max(font.LineHeight, 1.3)
+		h = font.size * max(font.lineHeight, 1.3)
 	}
 	l := &blockLayout{kind: n.Type, rest: restOf(n.Data), width: width, code: code, text: text, runs: runs, pal: pal,
-		layout: tl, x: x, y: top, h: top + h + bottom, font: font, pretty: pretty, shown: shown, maths: maths}
+		spans: spans, layout: tl, x: x, y: top, h: top + h + bottom, font: font, pretty: pretty, shown: shown, maths: maths}
 	e.layouts[n.ID] = l
 	return l
 }
@@ -434,13 +483,13 @@ func utf16Off(n *doc.Node, off int) int {
 }
 
 func runeOff(n *doc.Node, units int) int {
-	u := 0
 	i := 0
 	for _, r := range n.Delta().Plain() {
-		if u >= units {
-			break
+		w := utf16.RuneLen(r)
+		if units < w {
+			return i
 		}
-		u += utf16.RuneLen(r)
+		units -= w
 		i++
 	}
 	return i

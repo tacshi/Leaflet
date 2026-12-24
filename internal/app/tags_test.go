@@ -19,7 +19,7 @@ func TestBylineTags(t *testing.T) {
 	p, _ := a.st.CreatePage(store.NewPageOptions{Title: "Plan"})
 	a.reloadAll()
 	a.openPage(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Add tag"); err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestBylineTags(t *testing.T) {
 	if err := tt.Click("work"); err != nil {
 		t.Fatal(err)
 	}
-	if a.settings.SidebarTab != tabTags || !a.tagTree.Open.Has("tag:work") {
-		t.Errorf("a click on the tag showed tab %d, open %v", a.settings.SidebarTab, a.tagTree.Open.Has("tag:work"))
+	if a.settings.SidebarTab != tabTags || !a.tagOpen.Has("tag:work") {
+		t.Errorf("a click on the tag showed tab %d, open %v", a.settings.SidebarTab, a.tagOpen.Has("tag:work"))
 	}
 }

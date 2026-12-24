@@ -3,11 +3,21 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"leaflet/internal/doc"
+	"leaflet/internal/store"
 	"leaflet/locales"
 )
+
+var useUpdaterOnce sync.Once
 
 func standInForUpdates(t *testing.T, look func(context.Context) (*newerVersion, error)) (a *App, posted chan func()) {
 	t.Helper()
@@ -118,5 +128,112 @@ func TestOnlyAnUpdateFoundShows(t *testing.T) {
 	}
 	if a.updateBusy != "" || a.updateReady != "2.0.0" || len(a.toasts) != 0 {
 		t.Errorf("installed: shows %q, waits with %q, said %+v", a.updateBusy, a.updateReady, a.toasts)
+	}
+}
+
+func TestUpdateDownloadAndRestartThroughUI(t *testing.T) {
+	useUpdaterOnce.Do(func() {
+		mygo.Use(updater.New(updater.Options{DisableAutomaticChecks: true}))
+	})
+	oldLook := lookForUpdate
+	oldRelaunch := relaunchApp
+	t.Cleanup(func() {
+		lookForUpdate = oldLook
+		relaunchApp = oldRelaunch
+	})
+
+	found := make(chan struct{})
+	installing := make(chan struct{})
+	finish := make(chan struct{})
+	lookForUpdate = func(context.Context) (*newerVersion, error) {
+		<-found
+		return &newerVersion{"2026.12.2", func(context.Context) error {
+			close(installing)
+			<-finish
+			return nil
+		}}, nil
+	}
+	relaunched := 0
+	var storedAtRelaunch string
+	var a *App
+	var pageID string
+	relaunchApp = func() {
+		relaunched++
+		if a != nil && pageID != "" {
+			storedAtRelaunch = a.st.Content(pageID).PlainText()
+		}
+	}
+
+	a = templatesApp(t)
+	a.settings.SidebarOpen, a.updatable = true, true
+	p, err := a.st.CreatePage(store.NewPageOptions{
+		Title:   "Draft",
+		Content: doc.FromBlocks([]*doc.Node{textNode("Before update")}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageID = p.ID
+	a.reloadAll()
+	a.openPage(p.ID)
+
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(260), style.Height(style.Fill)).Children(func() { a.sidebar() })
+	}, 260, 600)
+	tt.Frame()
+
+	if item := a.updateMenuItem(); item == nil || item.Label == locales.TrayRestartToUpdate() {
+		t.Fatalf("before update ready, menu item = %+v", item)
+	}
+
+	a.findUpdate()
+	close(found)
+	select {
+	case <-installing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("install did not start")
+	}
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		tt.Frame()
+		if _, ok := tt.Find(locales.SidebarDownloadingUpdate("2026.12.2")); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sidebar did not show downloading state; texts = %q", tt.Texts())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	close(finish)
+	restartLabel := locales.SidebarRestartToUpdate("2026.12.2")
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		tt.Frame()
+		if _, ok := tt.Find(restartLabel); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sidebar did not show restart button; texts = %q", tt.Texts())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if item := a.updateMenuItem(); item == nil || item.Label != locales.TrayRestartToUpdate() {
+		t.Fatalf("once update ready, menu item = %+v, want %q", item, locales.TrayRestartToUpdate())
+	}
+
+	// Dirty the open page and verify clicking Restart to Update flushes it before relaunching.
+	a.page.editor.Edit(func(c *doc.Content) {
+		c.Children = append(c.Children, textNode("Saved across upgrade"))
+	})
+	a.page.live.Changed()
+
+	if err := tt.Click(restartLabel); err != nil {
+		t.Fatal(err)
+	}
+	if relaunched != 1 {
+		t.Fatalf("relaunched %d times, want 1", relaunched)
+	}
+	if storedAtRelaunch != "Before update\nSaved across upgrade" {
+		t.Errorf("stored content at the moment relaunchApp ran = %q", storedAtRelaunch)
 	}
 }

@@ -2,9 +2,10 @@ package app
 
 import (
 	"math"
-	"slices"
+	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -12,74 +13,169 @@ import (
 	"leaflet/locales"
 )
 
-func tools(c *ui.Context, fn func()) {
-	ui.Toolbar(c, fn).Padding(0).Gap(2).Shrink(0)
+var (
+	appCtxMu sync.RWMutex
+	appByCtx = map[*ui.Context]*App{}
+)
+
+func registerApp(c *ui.Context, a *App) {
+	if c == nil || a == nil {
+		return
+	}
+	appCtxMu.Lock()
+	appByCtx[c] = a
+	appCtxMu.Unlock()
 }
 
-func iconButton(c *ui.Context, key, icon, label string) ui.Element {
-	b := ui.Button(c.Key(key), "").Label(label).Tooltip(label).Padding(6)
-	b.Children(func() { ui.Icon(c, theme.Icon(icon)).FontSize(16) })
+func unregisterApp(c *ui.Context, a *App) {
+	if c == nil {
+		return
+	}
+	appCtxMu.Lock()
+	if appByCtx[c] == a {
+		delete(appByCtx, c)
+	}
+	appCtxMu.Unlock()
+}
+
+func currentApp() *App {
+	c := ui.Current()
+	appCtxMu.RLock()
+	a := appByCtx[c]
+	appCtxMu.RUnlock()
+	return a
+}
+
+// bindPtr creates a signal synced two-way with *ptr: external mutations
+// followed through a.track() update the signal without triggering onEdit,
+// and user/widget edits to the signal update *ptr, call onEdit, and call
+// a.touch().
+func bindPtr[T comparable](a *App, ptr *T, onEdit ...func(T)) *ui.Signal[T] {
+	sig := ui.NewSignal(*ptr)
+	if a != nil {
+		ui.Watch(func() T {
+			a.track()
+			return *ptr
+		}, func(v, _ T) {
+			if sig.Peek() != v {
+				sig.Set(v)
+			}
+		})
+	}
+	ui.Watch(sig.Get, func(v, _ T) {
+		if *ptr != v {
+			*ptr = v
+			for _, fn := range onEdit {
+				if fn != nil {
+					fn(v)
+				}
+			}
+			if a != nil {
+				a.touch()
+			}
+		}
+	})
+	return sig
+}
+
+// every runs fn every d while the enclosing component, Show branch or For
+// row remains mounted.
+func every(c *ui.Context, d time.Duration, fn func()) {
+	var stop func()
+	var tick func()
+	tick = func() {
+		fn()
+		stop = c.After(d, tick)
+	}
+	stop = c.After(d, tick)
+	ui.OnCleanup(func() {
+		if stop != nil {
+			stop()
+		}
+	})
+}
+
+func tools(fn func()) {
+	ui.Toolbar(fn).Style(style.Padding(0), style.Gap(2), style.NoShrink(true))
+}
+
+func iconButton[V ui.StringValue](key, icon string, label V) ui.Element {
+	b := ui.Button("").Key(key).Label(label).Tooltip(label).Style(style.Padding(6))
+	b.Children(func() { ui.Icon(theme.Icon(icon)).Style(style.FontSize(16)) })
 	return b
 }
 
-func withIcon(c *ui.Context, b ui.Element, icon, label string) ui.Element {
+func iconButtonDynamic(key string, icon func() string, label func() string) ui.Element {
+	b := ui.Button("").Key(key).Label(label).Tooltip(label).Style(style.Padding(6))
 	b.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Icon(func() *ui.SVG { return theme.Icon(icon()) }).Style(style.FontSize(16))
+	})
+	return b
+}
+
+func withIcon[V ui.StringValue](b ui.Element, icon string, label V) ui.Element {
+	b.Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 			if icon != "" {
-				ui.Icon(c, theme.Icon(icon)).FontSize(14)
+				ui.Icon(theme.Icon(icon)).Style(style.FontSize(14))
 			}
-			if label != "" {
-				ui.Text(c, label).SingleLine()
+			if s, ok := any(label).(string); !ok || s != "" {
+				ui.Text(label).Style(style.SingleLine(true))
 			}
 		})
 	})
 	return b.Label(label)
 }
 
-func button(c *ui.Context, key, icon, label string) ui.Element {
-	return withIcon(c, ui.Button(c.Key(key), ""), icon, label)
+func button[V ui.StringValue](key, icon string, label V) ui.Element {
+	return withIcon(ui.Button("").Key(key), icon, label)
 }
 
-func primary(c *ui.Context, key, icon, label string) ui.Element {
-	return withIcon(c, ui.PrimaryButton(c.Key(key), ""), icon, label)
+func primary[V ui.StringValue](key, icon string, label V) ui.Element {
+	return withIcon(ui.PrimaryButton("").Key(key), icon, label)
 }
 
-func danger(c *ui.Context, key, label string) ui.Element {
-	pal := theme.Of(c)
-	return ui.Button(c.Key(key), label).TextColor(pal.DangerText)
+func danger[V ui.StringValue](key string, label V) ui.Element {
+	return ui.Button(label).Key(key).Style(style.TextColor(theme.C.DangerText))
 }
 
-func field(c *ui.Context, key string, value *string, placeholder string) ui.Element {
-	return fieldBox(c, key, value, placeholder, false)
+func field(key string, value *string, placeholder string, onEdit ...func(string)) *ui.TextInputElement {
+	return fieldBox(key, value, placeholder, false, onEdit...)
 }
 
-func growField(c *ui.Context, key string, value *string, placeholder string) ui.Element {
-	return fieldBox(c, key, value, placeholder, true)
+func growField(key string, value *string, placeholder string, onEdit ...func(string)) *ui.TextInputElement {
+	return fieldBox(key, value, placeholder, true, onEdit...)
 }
 
-func fieldBox(c *ui.Context, key string, value *string, placeholder string, grow bool) ui.Element {
-	in := ui.TextInput(c.Key(key), value).Placeholder(placeholder)
+func fieldBox(key string, value *string, placeholder string, grow bool, onEdit ...func(string)) *ui.TextInputElement {
+	sig := bindPtr(currentApp(), value, onEdit...)
+	in := ui.TextInput(sig).Placeholder(placeholder)
+	in.Key(key)
 	if grow {
-		in.Grow(1)
+		in.Style(style.Grow(1))
 	}
 	return in
 }
 
-func password(c *ui.Context, key string, value *string, placeholder string) ui.Element {
-	return passwordBox(c, key, value, placeholder, false)
+func password(key string, value *string, placeholder string, onEdit ...func(string)) *ui.TextInputElement {
+	return passwordBox(key, value, placeholder, false, onEdit...)
 }
 
-func growPassword(c *ui.Context, key string, value *string, placeholder string) ui.Element {
-	return passwordBox(c, key, value, placeholder, true)
+func growPassword(key string, value *string, placeholder string, onEdit ...func(string)) *ui.TextInputElement {
+	return passwordBox(key, value, placeholder, true, onEdit...)
 }
 
-func passwordBox(c *ui.Context, key string, value *string, placeholder string, grow bool) ui.Element {
-	return fieldBox(c, key, value, placeholder, grow).Password()
+func passwordBox(key string, value *string, placeholder string, grow bool, onEdit ...func(string)) *ui.TextInputElement {
+	return fieldBox(key, value, placeholder, grow, onEdit...).Password(true)
 }
 
-func label(c *ui.Context, text string) {
-	pal := theme.Of(c)
-	ui.Text(c, text).FontSize(12).FontWeight(600).TextColor(pal.TextMuted)
+func toggleSwitch(key, label string, value *bool, onEdit ...func(bool)) ui.Element {
+	sig := bindPtr(currentApp(), value, onEdit...)
+	return ui.Switch(sig, "").Key(key).Label(label)
+}
+
+func label[V ui.StringValue](text V) {
+	ui.Text(text).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(theme.C.TextMuted))
 }
 
 const (
@@ -87,22 +183,32 @@ const (
 	shimmerCycle = 2 * time.Second
 )
 
-func shimmer(c *ui.Context, text string, size float32) {
-	pal := theme.Of(c)
-	t := ui.Text(c, text).FontSize(size).TextColor(pal.TextMuted)
-	if c.Preferences().ReduceMotion {
-		return
-	}
+func shimmer(text string, size float32) {
+	c := ui.Current()
 	runes := []rune(text)
 	spans := make([]ui.Span, len(runes))
-	t.TextColor(pal.TextMuted.Alpha(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+	t := ui.Text(text).Style(
+		style.FontSize(size),
+		style.TextColor(func() style.Color {
+			if c.Preferences().ReduceMotion {
+				return theme.Of().TextMuted
+			}
+			return theme.Of().TextMuted.Alpha(0)
+		}),
+	)
+	t.Draw(func(p *ui.Painter, r ui.Rect) {
+		if ui.Untrack(func() bool { return c.Preferences().ReduceMotion }) || len(runes) == 0 {
+			return
+		}
+		pal := theme.Peek()
 		at := shimmerAt(p.Now())
 		for i, ch := range runes {
 			x := (float32(i) + 0.5) / float32(len(runes))
-			spans[i] = ui.Span{Text: string(ch), Size: size, Color: pal.TextMuted.Mix(pal.Text, shimmerGlow(x, at))}
+			spans[i] = ui.Span{Text: string(ch), Style: style.Of(style.FontSize(size), style.TextColor(pal.TextMuted.Mix(pal.Text, shimmerGlow(x, at))))}
 		}
 		p.RichText(r.X, r.Y, r.W, spans...)
 		p.AnimationFrameRate(30)
+		p.RepaintNext()
 	})
 }
 
@@ -120,13 +226,8 @@ func shimmerGlow(x, at float32) float32 {
 	return float32(0.5 + 0.5*math.Cos(math.Pi*d))
 }
 
-func notice(c *ui.Context, kind, icon, text string, children func()) {
-	closableNotice(c, kind, icon, text, children, nil)
-}
-
-func closableNotice(c *ui.Context, kind, icon, text string, children, close func()) {
-	pal := theme.Of(c)
-	bg, border, fg := pal.AccentSoft, pal.AccentSoftBorder, pal.AccentText
+func noticeColors(kind string, pal *theme.Palette) (bg, border, fg style.Color) {
+	bg, border, fg = pal.AccentSoft, pal.AccentSoftBorder, pal.AccentText
 	switch kind {
 	case "warn":
 		bg, border, fg = pal.WarnBg, pal.WarnBorder, pal.WarnText
@@ -135,53 +236,81 @@ func closableNotice(c *ui.Context, kind, icon, text string, children, close func
 	case "danger":
 		bg, border, fg = pal.DangerBg, pal.DangerBorder, pal.DangerText
 	}
-	ui.Row(c).Padding(10, 12).Gap(10).Radius(8).Background(bg).Border(1, border).AlignItems(ui.Start).Children(func() {
+	return bg, border, fg
+}
+
+func notice[V ui.StringValue](kind, icon string, text V, children func()) {
+	closableNotice(kind, icon, text, children, nil)
+}
+
+func closableNotice[V ui.StringValue](kind, icon string, text V, children, close func()) {
+	fg := func() style.Color {
+		_, _, c := noticeColors(kind, theme.Of())
+		return c
+	}
+	ui.Row().Style(
+		style.Padding(10, 12), style.Gap(10), style.Radius(8), style.BorderWidth(1), style.Align(style.Start),
+		style.Dynamic(func() style.Attr {
+			bg, border, _ := noticeColors(kind, theme.Of())
+			return style.Of(style.Background(bg), style.BorderColor(border))
+		}),
+	).Children(func() {
 		if icon != "" {
-			ui.Icon(c, theme.Icon(icon)).FontSize(15).TextColor(fg).Margin(1, 0, 0, 0)
+			ui.Icon(theme.Icon(icon)).Style(style.FontSize(15), style.TextColor(fg), style.Margin(1, 0, 0, 0))
 		}
-		ui.Column(c).Grow(1).Gap(8).Children(func() {
-			ui.Text(c, text).FontSize(13).TextColor(fg)
+		ui.Column().Style(style.Grow(1), style.Gap(8)).Children(func() {
+			ui.Text(text).Style(style.FontSize(13), style.TextColor(fg))
 			if children != nil {
 				children()
 			}
 		})
 		if close != nil {
-			x := ui.ButtonBase(c.Key("close")).Size(20, 20).Center().Radius(5).Shrink(0).Label(locales.PageDismiss()).Tooltip(locales.PageDismiss())
-			if x.Hovered() {
-				x.Background(fg.Alpha(0.1))
-			}
-			x.Children(func() { ui.Icon(c, theme.Icon("x")).FontSize(13).TextColor(fg) })
-			if x.Clicked() {
+			x := ui.ButtonBase().Key("close").Style(
+				style.Width(20), style.Height(20), style.Align(style.Center), style.Justify(style.Center),
+				style.Radius(5), style.NoShrink(true),
+				style.Dynamic(func() style.Attr {
+					c := fg()
+					return style.Hover(style.Background(c.Alpha(0.1)))
+				}),
+			).Label(locales.PageDismiss()).Tooltip(locales.PageDismiss())
+			x.Children(func() {
+				ui.Icon(theme.Icon("x")).Style(style.FontSize(13), style.TextColor(fg))
+			})
+			x.OnClick(func() {
 				close()
-			}
+				if a := currentApp(); a != nil {
+					a.touch()
+				}
+			})
 		}
 	})
 }
 
-func card(c *ui.Context, key string, fn func()) ui.Element {
-	pal := theme.Of(c)
-	return ui.Column(c.Key(key)).Radius(10).Border(1, pal.Divider).Background(pal.Surface).Children(fn)
+func card(key string, fn func()) ui.Element {
+	return ui.Column().Key(key).Style(
+		style.Radius(10), style.BorderWidth(1),
+		style.BorderColor(theme.C.Divider), style.Background(theme.C.Surface),
+	).Children(fn)
 }
 
-func tipped(c *ui.Context, key, tip string, control func()) {
-	if tip == "" {
+func tipped[V ui.StringValue](key string, tip V, control func()) {
+	if s, ok := any(tip).(string); ok && s == "" {
 		control()
 		return
 	}
-	ui.Row(c.Key(key)).Tooltip(tip).Children(control)
+	ui.Row().Key(key).Tooltip(tip).Children(control)
 }
 
-func settingRow(c *ui.Context, key, title, desc string, first bool, control func()) {
-	pal := theme.Of(c)
-	row := ui.Row(c.Key(key)).Padding(12, 16).Gap(16).AlignItems(ui.Center).FillWidth()
+func settingRow[T, D ui.StringValue](key string, title T, desc D, first bool, control func()) {
+	row := ui.Row().Key(key).Style(style.Padding(12, 16), style.Gap(16), style.Align(style.Center), style.Width(style.Fill))
 	if !first {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(pal.Divider)
+		row.Style(style.BorderWidth(1, 0, 0, 0), style.BorderColor(theme.C.Divider))
 	}
 	row.Children(func() {
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(pal.Text)
-			if desc != "" {
-				ui.Text(c, desc).FontSize(12).TextColor(pal.TextMuted)
+		ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
+			ui.Text(title).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(theme.C.Text))
+			if s, ok := any(desc).(string); !ok || s != "" {
+				ui.Text(desc).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted))
 			}
 		})
 		if control != nil {
@@ -190,126 +319,219 @@ func settingRow(c *ui.Context, key, title, desc string, first bool, control func
 	})
 }
 
-func avatar(c *ui.Context, name string, size float32, agent bool) {
+func avatar(name string, size float32, agent bool) {
 	if agent {
-		pal := theme.Of(c)
-		ui.Box(c).Size(size, size).Radius(999).Background(pal.Accent).Center().Children(func() {
-			ui.Icon(c, theme.Icon("sparkles")).FontSize(size * 0.55).TextColor(pal.OnAccent)
+		ui.Box().Style(style.Width(size), style.Height(size), style.Radius(999), style.Background(theme.C.Accent), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(theme.Icon("sparkles")).Style(style.FontSize(size*0.55), style.TextColor(theme.C.OnAccent))
 		})
 		return
 	}
-	saved := c.Theme()
-	t := *saved
-	t.FontSize = size / 2.25
-	c.SetTheme(&t)
-	ui.Avatar(c, name, nil)
-	c.SetTheme(saved)
+	c := ui.Current()
+	ui.Themed(func() *ui.Theme {
+		t := *c.Theme()
+		t.FontSize = size / 2.25
+		return &t
+	}).Style(style.Background(style.Transparent)).Children(func() {
+		ui.Avatar(name, nil)
+	})
 }
 
-func dialog(c *ui.Context, open *bool, width float32, fn func()) ui.Element {
-	pal := theme.Of(c)
-	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(10, 12, 16, 0.32))
-		w, _ := c.Size()
-		panel.Width(min(width, max(w-32, 240))).MaxHeightPercent(86).Radius(12).Background(pal.Surface).Border(1, pal.Border).
-			Shadow(0, 24, 60, 0, pal.Shadow).Clip()
+func dialog(open *bool, width float32, fn func(), extra ...style.Attr) {
+	dialogOnClose(open, func() float32 { return width }, nil, fn, extra...)
+}
+
+func dialogOnClose(open *bool, width func() float32, onClose func(), fn func(), extra ...style.Attr) {
+	a := currentApp()
+	openSig := bindPtr(a, open, func(on bool) {
+		if !on && onClose != nil {
+			onClose()
+		}
+	})
+	c := ui.Current()
+	ui.DialogBase(openSig, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(10, 12, 16, 0.32)))
+		panel.Style(
+			style.Dynamic(func() style.Attr {
+				pal := theme.Of()
+				w := c.Size().Get().Width
+				return style.Of(
+					style.Width(min(width(), max(w-32, 240))),
+					style.MaxHeight(style.Percent(86)),
+					style.Radius(12),
+					style.Background(pal.Surface),
+					style.BorderWidth(1),
+					style.BorderColor(pal.Border),
+					style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Color: pal.Shadow}),
+					style.Overflow(style.Clip),
+				)
+			}),
+			style.Of(extra...),
+		)
 		fn()
 	})
 }
 
-func opaqueSidebar(c *ui.Context, pal *theme.Palette) bool {
-	return !c.Vibrancy() || pal.Opaque
+func opaqueSidebar() bool {
+	c := ui.Current()
+	return !c.Vibrancy().Get() || theme.Of().Opaque
 }
 
-var endMenu = ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd}
+var endMenu = ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: style.End}}
 
-func dialogHeader(c *ui.Context, title, subtitle string, open *bool) {
-	pal := theme.Of(c)
-	ui.Row(c).Padding(16, 16, 12, 20).Gap(12).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, title).FontSize(16).FontWeight(650).TextColor(pal.Text)
-			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(13).TextColor(pal.TextMuted)
+func dialogHeader[T, S ui.StringValue](title T, subtitle S, open *bool) {
+	ui.Row().Style(style.Padding(16, 16, 12, 20), style.Gap(12), style.Align(style.Start)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Gap(3)).Children(func() {
+			ui.Text(title).Style(style.FontSize(16), style.FontWeight(650), style.TextColor(theme.C.Text))
+			if s, ok := any(subtitle).(string); !ok || s != "" {
+				ui.Text(subtitle).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
 			}
 		})
-		tools(c, func() {
-			if iconButton(c, "close", "x", locales.CommonClose()).Clicked() {
+		tools(func() {
+			iconButton("close", "x", locales.CommonClose()).OnClick(func() {
 				*open = false
-			}
+				if a := currentApp(); a != nil {
+					a.touch()
+				}
+			})
 		})
 	})
 }
 
-func selectBox(c *ui.Context, key string, value *string, options []string, display func(string) string, width float32) ui.Element {
+func selectBox(key string, value *string, options []string, display func(string) string, width float32, onEdit ...func(string)) ui.Element {
+	return selectBoxFunc(key, value, func() []string { return options }, display, width, onEdit...)
+}
+
+func selectBoxFunc(key string, value *string, options func() []string, display func(string) string, width float32, onEdit ...func(string)) ui.Element {
+	sig := bindPtr(currentApp(), value, onEdit...)
+	var sel ui.Element
 	if display == nil {
-		display = func(s string) string { return s }
+		sel = ui.Select(sig, options)
+	} else {
+		sel = ui.SelectNamed(sig, options, display)
 	}
-	names := make([]string, len(options))
-	for i, o := range options {
-		names[i] = display(o)
-	}
-	was := display(*value)
-	name := was
-	sel := ui.Select(c.Key(key), &name, names).Width(width)
-	if name != was {
-		if i := slices.Index(names, name); i >= 0 {
-			*value = options[i]
-		}
-	}
-	return sel
+	return sel.Key(key).Style(style.Width(width))
 }
 
 // confirmDestructive asks, while *open is true, whether to go on with
-// action, which deletes what can't be brought back, and reports whether
-// it was clicked: action shows in red, and Enter cancels.
-func confirmDestructive(c *ui.Context, open *bool, title, message, action string) bool {
-	return ui.AlertDialogWith(c, open, title, message,
-		ui.AlertButton{Label: locales.CommonCancel()}, ui.AlertButton{Label: action, Destructive: true}) == 1
+// action, which deletes what can't be brought back, running onConfirm if
+// clicked: action shows in red, and Enter cancels.
+func confirmDestructive[T, M ui.StringValue](open *bool, title T, message M, action string, onConfirm func()) {
+	a := currentApp()
+	openSig := bindPtr(a, open)
+	ui.AlertDialog(openSig, title, message,
+		ui.AlertButton{Label: locales.CommonCancel()},
+		ui.AlertButton{Label: action, Destructive: true, OnClick: func() {
+			*open = false
+			if onConfirm != nil {
+				onConfirm()
+			}
+			if a != nil {
+				a.touch()
+			}
+		}},
+	)
+}
+
+// confirmAlert shows a destructive AlertDialog driven by a computed isOpen
+// predicate, calling onConfirm when confirmed or onCancel when dismissed.
+func confirmAlert[T, M ui.StringValue](isOpen func() bool, title T, message M, action string, onConfirm, onCancel func()) {
+	a := currentApp()
+	openSig := ui.NewSignal(false)
+	confirmed := false
+	ui.Watch(func() bool {
+		if a != nil {
+			a.track()
+		}
+		return isOpen()
+	}, func(v, _ bool) {
+		if openSig.Peek() != v {
+			confirmed = false
+			openSig.Set(v)
+		}
+	})
+	ui.Watch(openSig.Get, func(v, prev bool) {
+		if prev && !v && !confirmed {
+			if onCancel != nil {
+				onCancel()
+			}
+			if a != nil {
+				a.touch()
+			}
+		}
+	})
+	ui.AlertDialog(openSig, title, message,
+		ui.AlertButton{Label: locales.CommonCancel()},
+		ui.AlertButton{Label: action, Destructive: true, OnClick: func() {
+			confirmed = true
+			if onConfirm != nil {
+				onConfirm()
+			}
+			if a != nil {
+				a.touch()
+			}
+		}},
+	)
 }
 
 // cutTip gives e, which shows text, text as its tooltip once a frame cut
 // it short with an ellipsis: whole, it says it already.
 func cutTip(e ui.Element, text string) ui.Element {
-	if e.Truncated() {
-		e.Tooltip(text)
-	}
-	return e
+	e.Style(style.Shrink(1), style.MinWidth(0))
+	trunc := e.Truncated()
+	return e.Tooltip(func() string {
+		if trunc.Get() {
+			return text
+		}
+		return ""
+	})
 }
 
-func accentBadge(c *ui.Context, text string) ui.Element {
-	pal := theme.Of(c)
-	return ui.Badge(c, text).Background(pal.AccentSoft).TextColor(pal.AccentText)
+func cutTipFunc(e ui.Element, text func() string) ui.Element {
+	e.Style(style.Shrink(1), style.MinWidth(0))
+	trunc := e.Truncated()
+	return e.Tooltip(func() string {
+		if trunc.Get() {
+			return text()
+		}
+		return ""
+	})
 }
 
-func tagColor(name string) ui.Color { return ui.Hex(doc.TagColor(name)) }
+func accentBadge[V ui.StringValue](text V) ui.Element {
+	return ui.Badge(text).Style(style.Background(theme.C.AccentSoft), style.TextColor(theme.C.AccentText))
+}
 
-func tagLook(c *ui.Context, e ui.Element, name string) ui.Element {
-	pal := theme.Of(c)
+func tagColor(name string) style.Color { return style.Hex(doc.TagColor(name)) }
+
+func tagLook(e ui.Element, name string) ui.Element {
 	col := tagColor(name)
-	e.Padding(1, 7).Radius(999).Background(col.Alpha(0.16)).AlignItems(ui.Center).Shrink(0).Label(name)
+	e.Style(style.Padding(1, 7), style.Radius(999), style.Background(col.Alpha(0.16)), style.Align(style.Center), style.NoShrink(true)).Label(name)
 	e.Children(func() {
-		ui.Text(c, name).FontSize(12).FontWeight(550).TextColor(col.Mix(pal.Text, 0.35)).SingleLine()
+		ui.Text(name).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(func() style.Color {
+			return col.Mix(theme.Of().Text, 0.35)
+		}), style.SingleLine(true))
 	})
 	return e
 }
 
-func tagChip(c *ui.Context, name string) ui.Element {
-	return tagLook(c, ui.Row(c.Key("tag:"+name)), name)
+func tagChip(name string) ui.Element {
+	return tagLook(ui.Row().Key("tag:"+name), name)
 }
 
-func tagChipOnAccent(c *ui.Context, name string) ui.Element {
-	pal := theme.Of(c)
-	e := ui.Row(c.Key("tag:"+name)).Padding(1, 7).Radius(999).Background(pal.OnAccent.Alpha(0.2)).AlignItems(ui.Center).Shrink(0).Label(name)
+func tagChipOnAccent(name string) ui.Element {
+	e := ui.Row().Key("tag:"+name).Style(
+		style.Padding(1, 7), style.Radius(999),
+		style.Background(func() style.Color { return theme.Of().OnAccent.Alpha(0.2) }),
+		style.Align(style.Center), style.NoShrink(true),
+	).Label(name)
 	e.Children(func() {
-		ui.Text(c, name).FontSize(12).FontWeight(550).TextColor(pal.OnAccent).SingleLine()
+		ui.Text(name).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(theme.C.OnAccent), style.SingleLine(true))
 	})
 	return e
 }
 
-func tagButton(c *ui.Context, name string) ui.Element {
-	b := cutTip(tagLook(c, ui.ButtonBase(c.Key("tag:"+name)), name), name)
-	if b.Hovered() {
-		b.Background(tagColor(name).Alpha(0.26))
-	}
+func tagButton(name string) ui.Element {
+	b := cutTip(tagLook(ui.ButtonBase().Key("tag:"+name), name), name)
+	b.Style(style.Hover(style.Background(tagColor(name).Alpha(0.26))))
 	return b
 }

@@ -160,7 +160,7 @@ func (e *Editor) InsertText(s string) {
 			before = []rune(n.Delta().Plain())[at-1]
 		}
 		if kind := shortcut.Menu(r, before); kind != 0 {
-			e.trigger = &Trigger{Kind: kind, ID: n.ID, Off: off - 1}
+			e.setTrigger(&Trigger{Kind: kind, ID: n.ID, Off: off - 1})
 			e.menuIndex = 0
 		}
 	}
@@ -407,7 +407,6 @@ func (e *Editor) Backspace(word bool) {
 		return
 	case rules.SelectBefore:
 		e.Select(Pos{prev.ID, 0}, Pos{prev.ID, 0})
-		e.services.Invalidate()
 		return
 	case rules.Remove:
 		e.pushUndo(false)
@@ -466,7 +465,6 @@ func (e *Editor) Delete(word bool) {
 	if rules.Delete(rules.Block{Type: n.Type}, rules.Block{Type: next.Type}) == rules.SelectAfter {
 		e.BreakUndo()
 		e.Select(Pos{next.ID, 0}, Pos{next.ID, 0})
-		e.services.Invalidate()
 		return
 	}
 	e.pushUndo(false)
@@ -976,7 +974,7 @@ func (e *Editor) InsertMention(t Trigger, m doc.Mention) {
 	d = d.Insert(at, " ", doc.Attrs{})
 	n.SetDelta(d)
 	e.invalidate(n.ID)
-	e.trigger = nil
+	e.setTrigger(nil)
 	e.Select(Pos{n.ID, at + 1}, Pos{n.ID, at + 1})
 	e.changed()
 }
@@ -994,7 +992,7 @@ func (e *Editor) InsertPageMention(t Trigger, id, title string) {
 	d = d.Insert(at, " ", doc.Attrs{})
 	n.SetDelta(d)
 	e.invalidate(n.ID)
-	e.trigger = nil
+	e.setTrigger(nil)
 	e.Select(Pos{n.ID, at + 1}, Pos{n.ID, at + 1})
 	e.changed()
 }
@@ -1013,7 +1011,7 @@ func (e *Editor) SelectAll() {
 
 func (e *Editor) prevStop(n *doc.Node, off int) int {
 	if l := e.layoutOf(n); l != nil {
-		return runeOff(n, l.layout.PreviousBoundary(utf16Off(n, off)))
+		return l.layout.PreviousBoundary(off)
 	}
 	prev := 0
 	for _, b := range clusters(n) {
@@ -1027,7 +1025,7 @@ func (e *Editor) prevStop(n *doc.Node, off int) int {
 
 func (e *Editor) nextStop(n *doc.Node, off int) int {
 	if l := e.layoutOf(n); l != nil {
-		return runeOff(n, l.layout.NextBoundary(utf16Off(n, off)))
+		return l.layout.NextBoundary(off)
 	}
 	for _, b := range clusters(n) {
 		if b > off {

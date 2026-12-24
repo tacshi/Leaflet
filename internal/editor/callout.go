@@ -1,7 +1,7 @@
 package editor
 
 import (
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 
 	"leaflet/internal/doc"
 	"leaflet/internal/theme"
@@ -12,7 +12,7 @@ const (
 	calloutPad    = 12
 )
 
-func CalloutLook(tone string, pal *theme.Palette) (bg, border, fg ui.Color, icon string) {
+func CalloutLook(tone string, pal *theme.Palette) (bg, border, fg s.Color, icon string) {
 	icon = doc.CalloutIcon(tone)
 	switch doc.CalloutTone(tone) {
 	case "tip":

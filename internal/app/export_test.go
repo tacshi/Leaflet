@@ -283,7 +283,7 @@ func TestEditMenuCopiesPlainText(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	var copyPlain *mygo.MenuItem
 	for _, it := range a.editMenu() {
@@ -333,8 +333,8 @@ func TestExportMenus(t *testing.T) {
 	p, _ := a.st.CreatePage(store.NewPageOptions{Title: "Notes"})
 	a.reloadAll()
 	for _, header := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Button(c.Key("menu"), "Menu").Menu(func(m *ui.Menu) { a.pageMenu(m, *a.pageByID(p.ID), header) })
+		tt := newTester(t, func() {
+			ui.Button("Menu").Key("menu").Menu(func(m *ui.Menu) { a.pageMenu(m, *a.pageByID(p.ID), header) })
 		}, 300, 200)
 		tt.Frame()
 		if err := tt.Click("Menu"); err != nil {
@@ -344,8 +344,18 @@ func TestExportMenus(t *testing.T) {
 		if !slices.Contains(menu, locales.SidebarExport()) || slices.Contains(menu, locales.SidebarExportMarkdown()) {
 			t.Errorf("header %v: menu %v", header, menu)
 		}
-		if err := tt.ChooseMenuItem(locales.SidebarExport()); err == nil || !strings.Contains(err.Error(), "opens a submenu") {
-			t.Errorf("header %v: Export is no submenu: %v", header, err)
+		var sub []string
+		if sm := tt.SystemMenu(); sm != nil {
+			for _, it := range sm.Items {
+				if it.Label == locales.SidebarExport() && it.Submenu != nil {
+					for _, child := range it.Submenu.Items {
+						sub = append(sub, child.Label)
+					}
+				}
+			}
+		}
+		if !slices.Equal(sub, []string{locales.SidebarExportMarkdown(), locales.SidebarExportPDF()}) {
+			t.Errorf("header %v: Export submenu has %v", header, sub)
 		}
 	}
 }

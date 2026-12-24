@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -29,18 +30,16 @@ func testMap() doc.Map {
 func TestMapsInAnswers(t *testing.T) {
 	a := &App{}
 	var o markdown.Options
-	o.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"map": a.chatMap}
+	o.Code = map[string]func(*markdown.CodeBlockView){"map": a.chatMap}
 	raw, _ := json.Marshal(testMap())
 	md := fmt.Sprintf("Take the B8:\n\n```map\n%s\n```\n\n```map\n{\"route\": \"r1\"}\n```\n\nAgain:\n\n```map\n%s\n```\n", raw, raw)
 	var built []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		// As the app's view does, the maps a pass did not build go after it.
-		defer a.dropMaps()
-		ui.Column(c).Fill().Padding(20).Children(func() { markdownView(c, md, &o).FontSize(13.5) })
-		built = slices.Sorted(maps.Keys(a.mapViews.built))
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() { markdownView(md, &o).Style(s.FontSize(13.5)) })
 	}, 600, 900)
 	tt.Frame()
 	tt.Frame()
+	built = slices.Sorted(maps.Keys(a.mapViews.built))
 	for _, text := range []string{"To the border", "Public transport · 54 min · 27.4 km", "Walk 13 min → Bus B8 40 min", `{"route": "r1"}`} {
 		if _, ok := tt.Find(text); !ok {
 			t.Errorf("no %q in %v", text, tt.Texts())
@@ -49,6 +48,7 @@ func TestMapsInAnswers(t *testing.T) {
 	if len(built) != 2 || built[1] != built[0]+"#2" {
 		t.Errorf("the same map twice built %v", built)
 	}
+	tt.Close()
 	if len(a.mapViews.built) != 0 {
 		t.Errorf("built after the pass: %v", a.mapViews.built)
 	}
@@ -116,11 +116,12 @@ func TestMapDialogLetsGoOfItsSearch(t *testing.T) {
 	d.openMap("", ed)
 	run := searching()
 	d.mapOpen = false
-	tt := ui.NewTester(func(c *ui.Context) { d.view(c, a) }, 600, 400)
+	tt := newTester(t, func() { d.view(a) }, 600, 400)
 	tt.Frame()
 	if stopped != 1 || d.mapBusy || d.mapCancel != nil || d.mapRun == run {
 		t.Errorf("closed: stopped %d, busy %v, run %d after %d", stopped, d.mapBusy, d.mapRun, run)
 	}
+	tt.Close()
 	// Opened again while it searches, as for another map.
 	d.openMap("", ed)
 	run = searching()
@@ -130,7 +131,7 @@ func TestMapDialogLetsGoOfItsSearch(t *testing.T) {
 	}
 	// Its Cancel button.
 	run = searching()
-	tt = ui.NewTester(func(c *ui.Context) { d.view(c, a) }, 600, 600)
+	tt = newTester(t, func() { d.view(a) }, 600, 600)
 	tt.Frame()
 	if err := tt.Click(locales.CommonCancel()); err != nil {
 		t.Fatal(err)
@@ -144,16 +145,15 @@ func TestMapDialogLetsGoOfItsSearch(t *testing.T) {
 func TestMapPageIsBuiltOnceWhileItsMapStays(t *testing.T) {
 	a := &App{}
 	var o markdown.Options
-	o.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){"map": a.chatMap}
+	o.Code = map[string]func(*markdown.CodeBlockView){"map": a.chatMap}
 	m := testMap()
 	fence := func() string {
 		raw, _ := json.Marshal(m)
 		return fmt.Sprintf("```map\n%s\n```\n", raw)
 	}
-	md := fence()
-	tt := ui.NewTester(func(c *ui.Context) {
-		defer a.dropMaps()
-		ui.Column(c).Fill().Padding(20).Children(func() { markdownView(c, md, &o).FontSize(13.5) })
+	md := ui.NewSignal(fence())
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() { markdownView(md, &o).Style(s.FontSize(13.5)) })
 	}, 600, 900)
 	tt.Frame()
 	tt.Frame()
@@ -179,7 +179,7 @@ func TestMapPageIsBuiltOnceWhileItsMapStays(t *testing.T) {
 		t.Error("the map's page was made again, or its fence read again, though the map stayed")
 	}
 	m.Places[1].Name = "Lo Wu"
-	md = fence()
+	md.Set(fence())
 	tt.Frame()
 	tt.Frame()
 	if p, _ := only(); p == page || !strings.Contains(p.html, `"name":"Lo Wu"`) {

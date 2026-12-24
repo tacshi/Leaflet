@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	codeeditor "github.com/egoist/mygo/ui/editor"
 
@@ -21,7 +22,7 @@ func TestTextColorAndHighlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if _, ok := tt.Find("Ask agent"); !ok || !e.colorOpen {
+	if _, ok := tt.Find("Ask agent"); !ok || !e.colorOpenSig.Peek() {
 		t.Fatal("no colors, or the toolbar went away")
 	}
 	if err := tt.Click("Red"); err != nil {
@@ -33,16 +34,16 @@ func TestTextColorAndHighlight(t *testing.T) {
 		t.Fatalf("delta %+v", d)
 	}
 	e.SetHighlight("#eab30840")
-	spans, _ := e.spans(n, theme.For(false), ui.Font{})
-	if spans[1].Color != ui.Hex("#ef4444") || spans[1].Background != ui.Hex("#eab30840") {
+	spans, _ := e.spans(n, theme.For(false), textFont{})
+	if style.Resolve(spans[1].Style).TextColor() != style.Hex("#ef4444") || style.Resolve(spans[1].Style).Background() != style.Hex("#eab30840") {
 		t.Errorf("span %+v", spans[1])
 	}
-	spans, _ = e.spans(n, theme.For(true), ui.Font{})
-	if spans[1].Color != ui.Hex("#f87171") || spans[1].Background != ui.Hex("#eab30840") {
+	spans, _ = e.spans(n, theme.For(true), textFont{})
+	if style.Resolve(spans[1].Style).TextColor() != style.Hex("#f87171") || style.Resolve(spans[1].Style).Background() != style.Hex("#eab30840") {
 		t.Errorf("dark span %+v", spans[1])
 	}
 	r := boxOf(e, n.ID)
-	tt.RightClickAt(r.X+20, r.Y+r.H/2)
+	tt.RightClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H/2})
 	if err := chooseDrawn(tt, "Remove color"); err != nil {
 		t.Fatalf("%v; shown %v", err, tt.Texts())
 	}
@@ -54,22 +55,22 @@ func TestTextColorAndHighlight(t *testing.T) {
 func TestCodeSpansUseMyGo(t *testing.T) {
 	pal := theme.For(false)
 	code := "func main() {\n\t// hi\n}"
-	spans := codeSpans(code, "golang", ui.Font{Family: "monospace", Size: 14}, pal)
+	spans := codeSpans(code, "golang", textFont{family: "monospace", size: 14}, pal)
 	text, keyword, comment := "", false, false
 	ct := CodeTheme(pal)
 	for _, s := range spans {
 		text += s.Text
-		if s.Text == "func" && s.Color == ct.TokenColor(codeeditor.TokenKeyword) {
+		if s.Text == "func" && style.Resolve(s.Style).TextColor() == ct.TokenColor(codeeditor.TokenKeyword) {
 			keyword = true
 		}
-		if s.Text == "// hi" && s.Color == ct.TokenColor(codeeditor.TokenComment) {
+		if s.Text == "// hi" && style.Resolve(s.Style).TextColor() == ct.TokenColor(codeeditor.TokenComment) {
 			comment = true
 		}
 	}
 	if text != code || !keyword || !comment {
 		t.Errorf("text %q keyword %v comment %v: %+v", text, keyword, comment, spans)
 	}
-	if got := codeSpans("x", "brainfuck", ui.Font{}, pal); len(got) != 1 || got[0].Color != (ui.Color{}) {
+	if got := codeSpans("x", "brainfuck", textFont{}, pal); len(got) != 1 || style.Resolve(got[0].Style).TextColor().IsSet() {
 		t.Errorf("an unknown language is not plain: %+v", got)
 	}
 }
@@ -121,7 +122,7 @@ func TestSelectionToolbarCopiesPlainText(t *testing.T) {
 	code := doc.CodeNode("a := 1", "go")
 	e.Edit(func(c *doc.Content) { c.Children = []*doc.Node{code} })
 	e.Select(Pos{code.ID, 0}, Pos{code.ID, 1})
-	e.plainCopiedAt = time.Time{}
+	tt.Advance(2 * time.Second)
 	tt.Frame()
 	if _, ok := tt.Find("Bold"); ok {
 		t.Error("code offers formats")

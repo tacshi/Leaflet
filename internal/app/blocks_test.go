@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -42,8 +43,8 @@ func TestRenderedBlockShowsChromeOnHover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { a.renderedBlock(c, n, 400) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { a.renderedBlock(n, 400) })
 	}, 500, 200)
 	tt.Frame()
 	label, ok := tt.Find("Math")
@@ -69,7 +70,7 @@ func TestRenderedBlockShowsChromeOnHover(t *testing.T) {
 	if border, text := inked(); border != 0 || text != 0 {
 		t.Errorf("without the pointer: border %d, label %d pixels", border, text)
 	}
-	tt.Move(label.X+10, label.Y+label.H/2)
+	tt.MoveTo(ui.Point{X: label.X + 10, Y: label.Y + label.H/2})
 	if border, text := inked(); border == 0 || text == 0 {
 		t.Errorf("with the pointer over it: border %d, label %d pixels", border, text)
 	}

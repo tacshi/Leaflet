@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/netimage"
 
@@ -82,62 +83,105 @@ func (a *App) nameVideos(key, title string) {
 	}
 }
 
-func (a *App) videoBlock(c *ui.Context, n *doc.Node, width float32) {
-	pal := theme.Of(c)
-	v, ok := doc.ParseVideoURL(n.Str("url"))
-	if !ok {
-		ui.Text(c, locales.VideoNotALink(n.Str("url"))).TextColor(pal.TextMuted)
+func (a *App) videoBlock(n *doc.Node, width float32) {
+	a.ensureMounted()
+	if n == nil {
 		return
 	}
-	block := ui.Column(c.Key("video-block:" + n.ID)).Gap(12).FillWidth()
-	hovered := block.Hovered()
+	v, ok := doc.ParseVideoURL(n.Str("url"))
+	if !ok {
+		ui.Text(locales.VideoNotALink(n.Str("url"))).Style(style.TextColor(theme.C.TextMuted))
+		return
+	}
+	id := n.ID
+	ui.OnCleanup(func() {
+		if a.page == nil || !a.page.editor.HasBlock(id) {
+			a.closePlayer(id)
+		}
+	})
+	hovered := ui.NewSignal(false)
+	block := ui.Column().Key("video-block:"+n.ID).Style(style.Gap(12), style.Width(style.Fill)).
+		OnHover(func(in bool) { hovered.Set(in) })
 	block.Children(func() {
-		a.videoPlayer(c, n, v, width)
-		a.videoNotes(c, n, hovered)
+		a.videoPlayer(n, v, width)
+		a.videoNotesView(n, hovered.Get)
 	})
 }
 
-func (a *App) videoPlayer(c *ui.Context, n *doc.Node, v doc.Video, width float32) {
+type videoPlayerState struct {
+	wv           *mygo.WebView
+	title, thumb string
+}
+
+func (a *App) videoPlayer(n *doc.Node, v doc.Video, width float32) {
 	height := width * 9 / 16
-	if wv := a.videos[n.ID]; wv != nil {
-		ui.WebView(c, wv).Height(height).FillWidth().Radius(8)
-		return
-	}
-	info := a.videoInfoOf(v)
-	title := n.Str("title")
-	if title == "" {
-		title = info.title
-	}
-	if key := videoKey(v); title == "" && a.videoInfo.settled(key) {
-		title = n.Str("url")
-	}
-	thumb := v.Thumbnail()
-	if thumb == "" {
-		thumb = info.thumbnail
-	}
-	white := ui.RGB(255, 255, 255)
-	poster := ui.ButtonBase(c.Key("video:" + n.ID)).Height(height).FillWidth().Radius(8).Clip().
-		Background(ui.RGB(0, 0, 0)).Cursor(ui.CursorPointer).Label(locales.VideoPlay(title))
-	hovered := poster.Hovered()
-	poster.Children(func() {
-		if _, failed := a.images.get(c, thumb, 0); thumb != "" && !failed {
-			netimage.Image(c, thumb, netimage.Options{Placeholder: ui.RGB(0, 0, 0)}).Absolute().Top(0).Left(0).Size(width, height)
+	id := n.ID
+	ui.DynamicOn(func() videoPlayerState {
+		a.track()
+		if wv := a.videos[id]; wv != nil {
+			return videoPlayerState{wv: wv}
 		}
-		if title != "" {
-			ui.Row(c).Absolute().Top(0).Left(0).Width(width).Padding(14, 16, 32).
-				LinearGradient(ui.LinearGradient{From: ui.RGBA(0, 0, 0, 0.6), To: ui.RGBA(0, 0, 0, 0), Angle: 180}).Children(func() {
-				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(white).SingleLine().Grow(1)
+		cur := a.liveNode(n)
+		info := a.videoInfoOf(v)
+		title := cur.Str("title")
+		if title == "" {
+			title = info.title
+		}
+		if key := videoKey(v); title == "" && a.videoInfo.settled(key) {
+			title = cur.Str("url")
+		}
+		thumb := v.Thumbnail()
+		if thumb == "" {
+			thumb = info.thumbnail
+		}
+		return videoPlayerState{title: title, thumb: thumb}
+	}, func(st videoPlayerState) {
+		if st.wv != nil {
+			ui.WebView(st.wv).Style(style.Height(height), style.Width(style.Fill), style.Radius(8))
+			return
+		}
+		white := style.RGB(255, 255, 255)
+		poster := ui.ButtonBase().Key("video:"+id).Style(
+			style.Height(height), style.Width(style.Fill), style.Radius(8),
+			style.Overflow(style.Clip), style.Background(style.RGB(0, 0, 0)),
+			style.Cursor(style.CursorPointer),
+		).Group().Label(locales.VideoPlay(st.title))
+		poster.Children(func() {
+			if st.thumb != "" {
+				imgURL := st.thumb
+				ui.Show(func() bool {
+					_, failed := a.images.get(imgURL, 0)
+					return !failed
+				}, func() {
+					netimage.Image(imgURL, netimage.Options{Placeholder: style.RGB(0, 0, 0)}).
+						Key("img:"+imgURL).
+						Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(width), style.Height(height))
+				})
+			}
+			if st.title != "" {
+				ui.Row().Style(
+					style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(width),
+					style.Padding(14, 16, 32),
+					ui.GradientFill(ui.LinearGradient{From: style.RGBA(0, 0, 0, 0.6), To: style.RGBA(0, 0, 0, 0), Angle: 180}),
+				).Children(func() {
+					ui.Text(st.title).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(white), style.SingleLine(true), style.Grow(1))
+				})
+			}
+			const play = 64
+			ui.Row().Style(
+				style.Position(style.Absolute), style.Top((height-play)/2), style.Left((width-play)/2),
+				style.Width(play), style.Height(play), style.Radius(play/2),
+				style.Background(style.RGBA(0, 0, 0, 0.55)),
+				style.GroupHover(style.Background(style.RGBA(0, 0, 0, 0.8))),
+				style.Align(style.Center), style.Justify(style.Center),
+			).Children(func() {
+				ui.Icon(theme.Icon("play")).Style(style.FontSize(26), style.TextColor(white), style.Margin(0, 0, 0, 3))
 			})
-		}
-		const play = 64
-		ui.Row(c).Absolute().Top((height-play)/2).Left((width-play)/2).Size(play, play).Radius(play / 2).
-			Background(ui.RGBA(0, 0, 0, map[bool]float32{true: 0.8, false: 0.55}[hovered])).Center().Children(func() {
-			ui.Icon(c, theme.Icon("play")).FontSize(26).TextColor(white).Margin(0, 0, 0, 3)
+		})
+		poster.OnClick(func() {
+			a.playVideo(id, v)
 		})
 	})
-	if poster.Clicked() {
-		a.playVideo(n.ID, v)
-	}
 }
 
 func (a *App) playVideo(id string, v doc.Video) {
@@ -164,9 +208,15 @@ func (a *App) playVideo(id string, v doc.Video) {
 		return nil
 	})
 	page.LoadHTML(rendered.VideoPage(web.KnownVideoPart(v)), rendered.VideoOrigin)
+	if a.videos == nil {
+		a.videos = map[string]*mygo.WebView{}
+	}
 	a.videos[id] = wv
 	a.sitePlayers = true
 	a.playAlone(id, "")
+	if a.revSig != nil {
+		a.touch()
+	}
 	page.OnAudibleChanged(func(audible bool) {
 		if !audible {
 			return
@@ -182,6 +232,9 @@ func (a *App) playVideo(id string, v doc.Video) {
 var fileVideo = doc.Video{Provider: "file"}
 
 func (a *App) playFile(n *doc.Node, at int) {
+	if n == nil {
+		return
+	}
 	file, ok := a.fileByID(n.Str("file_id"))
 	if !ok || a.win == nil {
 		return
@@ -232,6 +285,9 @@ func (a *App) playFile(n *doc.Node, at int) {
 		a.toast(locales.VideoCannotPlay(err.Error()))
 		return
 	}
+	if a.videos == nil {
+		a.videos = map[string]*mygo.WebView{}
+	}
 	a.videos[id] = wv
 	if a.fileMedia == nil {
 		a.fileMedia = map[string]string{}
@@ -239,6 +295,9 @@ func (a *App) playFile(n *doc.Node, at int) {
 	a.fileMedia[id] = address
 	delete(a.fileFailed, id)
 	a.playAlone(id, "")
+	if a.revSig != nil {
+		a.touch()
+	}
 	page.OnAudibleChanged(func(audible bool) {
 		if !audible {
 			return
@@ -361,13 +420,16 @@ func (a *App) pauseVideo(id string) {
 }
 
 func (a *App) closePlayer(id string) {
+	changed := false
 	if wv := a.videos[id]; wv != nil {
 		wv.Destroy()
 		delete(a.videos, id)
+		changed = true
 	}
 	if address, ok := a.fileMedia[id]; ok {
 		a.media.Revoke(address)
 		delete(a.fileMedia, id)
+		changed = true
 	}
 	if stop := a.fileWatch[id]; stop != nil {
 		close(stop)
@@ -375,8 +437,12 @@ func (a *App) closePlayer(id string) {
 	}
 	if a.now.block == id {
 		a.now = nowPlaying{}
+		changed = true
 	}
 	a.clearSitePlayers()
+	if changed && a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) clearSitePlayers() {
@@ -456,96 +522,183 @@ func (a *App) noteLines(n *doc.Node) readNotes {
 	return r
 }
 
-func (a *App) videoNotes(c *ui.Context, n *doc.Node, hovered bool) {
-	pal := theme.Of(c)
-	audio := audioFile(n)
-	read := a.noteLines(n)
-	lines := read.lines
-	if len(lines) == 0 {
+func (a *App) videoNotes(n *doc.Node, hovered bool) {
+	a.videoNotesView(n, func() bool { return hovered })
+}
+
+type videoNotesState struct {
+	id       string
+	audio    bool
+	notes    string
+	hidden   bool
+	speakers string
+	open     bool
+	current  int
+	textSize float64
+	canEdit  bool
+}
+
+func (a *App) videoNotesView(n *doc.Node, hovered func() bool) {
+	a.ensureMounted()
+	if n == nil {
 		return
 	}
-	long := doc.FoldsTranscript(len(lines))
-	open := a.notesOpen[n.ID]
-	current := -1
-	if sec, _, heard := a.playhead(c, n.ID); heard {
-		current = doc.CurrentLine(lines, sec)
-	}
-	shown := lines
-	if long && !open {
-		shown = lines[:doc.FoldedLines]
-	}
-	col := timeColumn(c, []string{read.widest}, map[bool]float32{true: 12, false: 13}[audio])
-	play := func(at int) { a.seekVideo(n.ID, at) }
-	size := float32(a.settings.TextSize)
-	if audio {
-		size = 14
-	}
-	speakers := audio && !n.Bool(doc.SpeakersHidden)
-	text := func(l doc.NoteLine) bool {
-		if speakers && l.Speaker != "" {
-			ui.Text(c, l.Speaker).FontSize(11.5).FontWeight(600).TextColor(pal.TextMuted)
+	c := ui.Current()
+	id := n.ID
+	tick := ui.NewSignal(0)
+	ui.Show(func() bool {
+		a.track()
+		tick.Get()
+		if a.now.block != id {
+			return false
 		}
-		return timedText(c, l.Parts, size, pal.Text, play)
-	}
-	panel := ui.Column(c.Key("notes:" + n.ID))
-	timeSize := float32(13)
-	if audio {
-		panel.Gap(8)
-		timeSize = 12
-	} else {
-		panel.Gap(4).Padding(10, 12).Radius(10).Background(pal.Code)
-	}
-	panel.Children(func() {
-		line := func(i int, l doc.NoteLine) ui.Element {
-			var row ui.Element
-			if l.At < 0 {
-				row = ui.Column(c.Key(i)).Children(func() { text(l) })
-			} else {
-				row = timedRow(c, i, doc.Clock(l.At), col, timeSize, func() bool { return text(l) }, func() { play(l.At) })
-			}
-			row.PopoverMenu(func(m *ui.Menu) { a.noteMenu(c, m, n, l) })
-			return row
+		if a.now.rec != "" {
+			pl := a.players[a.now.rec]
+			return pl != nil && pl.p != nil && pl.p.Playing()
 		}
-		if audio && long && !open {
-			a.rollingLines(c, n.ID, current, len(lines), func(i int) ui.Element {
-				row := line(i, lines[i])
-				if i == current {
-					lightLine(c, row)
-				}
-				return row
-			})
-		} else {
-			for i, l := range shown {
-				row := line(i, l)
-				if i == current {
-					a.markLine(c, row, n.ID, i)
-				}
-			}
+		return a.videos[id] != nil && !a.fileNow.paused && a.fileNow.length > 0
+	}, func() {
+		every(c, lineTick, func() {
+			tick.Set(tick.Peek() + 1)
+		})
+	})
+
+	ui.DynamicOn(func() videoNotesState {
+		a.track()
+		tick.Get()
+		cur := a.liveNode(n)
+		if cur == nil {
+			return videoNotesState{}
 		}
-		if long && foldButton(c, len(lines), open, col) {
-			if a.notesOpen == nil {
-				a.notesOpen = map[string]bool{}
-			}
-			a.notesOpen[n.ID] = !open
+		read := a.noteLines(cur)
+		if len(read.lines) == 0 {
+			return videoNotesState{}
 		}
-		if audio || !a.canChangePage() {
+		current := -1
+		if sec, _, heard := a.playhead(cur.ID); heard {
+			current = doc.CurrentLine(read.lines, sec)
+		}
+		return videoNotesState{
+			id:       cur.ID,
+			audio:    audioFile(cur),
+			notes:    read.notes,
+			hidden:   read.hidden,
+			speakers: strings.Join(read.names, "\x00"),
+			open:     a.notesOpen[cur.ID],
+			current:  current,
+			textSize: a.settings.TextSize,
+			canEdit:  a.canChangePage(),
+		}
+	}, func(st videoNotesState) {
+		if st.id == "" {
 			return
 		}
-		edit := ui.ButtonBase(c.Key("edit")).Absolute().Top(8).Right(8).Height(24).Padding(0, 8).Radius(6).
-			Background(pal.Surface).Border(1, pal.Divider).TextColor(pal.TextMuted).Label(locales.VideoEditNotes()).
-			Opacity(map[bool]float32{true: 1, false: 0}[hovered])
-		if edit.Hovered() {
-			edit.Background(pal.Hover)
+		cur := a.liveNode(n)
+		if cur == nil {
+			return
 		}
-		edit.Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, theme.Icon("pencil")).FontSize(12)
-				ui.Text(c, locales.VideoEditNotes()).FontSize(12)
+		read := a.noteLines(cur)
+		lines := read.lines
+		if len(lines) == 0 {
+			return
+		}
+		long := doc.FoldsTranscript(len(lines))
+		shown := lines
+		if long && !st.open {
+			shown = lines[:doc.FoldedLines]
+		}
+		timeSize := float32(13)
+		if st.audio {
+			timeSize = 12
+		}
+		col := timeColumn([]string{read.widest}, timeSize)
+		play := func(at int) { a.seekVideo(cur.ID, at) }
+		size := float32(st.textSize)
+		if st.audio {
+			size = 14
+		}
+		speakers := st.audio && !st.hidden
+		text := func(l doc.NoteLine) bool {
+			if speakers && l.Speaker != "" {
+				ui.Text(l.Speaker).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(theme.C.TextMuted))
+			}
+			return timedText(l.Parts, size, style.Palette.Text, play)
+		}
+		panel := ui.Column().Key("notes:" + cur.ID)
+		if st.audio {
+			panel.Style(style.Gap(8))
+		} else {
+			panel.Style(style.Gap(4), style.Padding(10, 12), style.Radius(10), style.Background(theme.C.Code))
+		}
+		panel.Children(func() {
+			line := func(i int, l doc.NoteLine) ui.Element {
+				var row ui.Element
+				if l.At < 0 {
+					row = ui.Column().Key(i).Children(func() { text(l) })
+				} else {
+					row = timedRow(i, doc.Clock(l.At), col, timeSize, func() bool { return text(l) }, func() { play(l.At) })
+				}
+				row.PopoverMenu(func(m *ui.Menu) { a.noteMenu(m, a.liveNode(n), l) })
+				return row
+			}
+			if st.audio && long && !st.open {
+				a.rollingLines(cur.ID, st.current, len(lines), func(i int) ui.Element {
+					row := line(i, lines[i])
+					if i == st.current {
+						lightLine(row)
+					}
+					return row
+				})
+			} else {
+				for i, l := range shown {
+					row := line(i, l)
+					if i == st.current {
+						a.markLine(row, cur.ID, i)
+					}
+				}
+			}
+			if long {
+				foldButton(len(lines), st.open, col).OnClick(func() {
+					if a.notesOpen == nil {
+						a.notesOpen = map[string]bool{}
+					}
+					a.notesOpen[cur.ID] = !st.open
+					a.touch()
+				})
+			}
+			if st.audio || !st.canEdit {
+				return
+			}
+			edit := ui.ButtonBase().Key("edit").Style(
+				style.Position(style.Absolute), style.Top(8), style.Right(8),
+				style.Height(24), style.Padding(0, 8), style.Radius(6), style.BorderWidth(1),
+				style.Opacity(func() float32 {
+					if hovered() {
+						return 1
+					}
+					return 0
+				}),
+				style.Dynamic(func() style.Attr {
+					pal := theme.Of()
+					return style.Of(
+						style.Background(pal.Surface),
+						style.BorderColor(pal.Divider),
+						style.TextColor(pal.TextMuted),
+						style.Hover(style.Background(pal.Hover)),
+					)
+				}),
+			).IgnoreInput(func() bool { return !hovered() }).Label(locales.VideoEditNotes())
+			edit.Children(func() {
+				ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+					ui.Icon(theme.Icon("pencil")).Style(style.FontSize(12))
+					ui.Text(locales.VideoEditNotes()).Style(style.FontSize(12))
+				})
+			})
+			edit.OnClick(func() {
+				a.dialogs.openVideoNotes(a.liveNode(n))
+				a.touch()
 			})
 		})
-		if edit.Clicked() {
-			a.dialogs.openVideoNotes(n)
-		}
 	})
 }
 
@@ -553,7 +706,11 @@ func (a *App) canChangePage() bool {
 	return a.page != nil && !a.page.editor.ReadOnly && a.canEdit(a.page.id)
 }
 
-func (a *App) noteMenu(c *ui.Context, m *ui.Menu, n *doc.Node, l doc.NoteLine) {
+func (a *App) noteMenu(m *ui.Menu, n *doc.Node, l doc.NoteLine) {
+	if n == nil {
+		return
+	}
+	c := ui.Current()
 	at := l.At
 	for _, p := range l.Parts {
 		if at < 0 && p.At >= 0 {
@@ -561,32 +718,38 @@ func (a *App) noteMenu(c *ui.Context, m *ui.Menu, n *doc.Node, l doc.NoteLine) {
 		}
 	}
 	if at >= 0 && a.page != nil {
-		if m.Item(locales.VideoCopyMoment(doc.Clock(at))).Chosen() {
+		m.Item(locales.VideoCopyMoment(doc.Clock(at))).OnClick(func() {
 			c.WriteClipboard(doc.MomentLink(a.page.id, n.ID, at))
 			c.Toast(locales.EditorCopiedBlockLink())
-		}
+		})
 		m.Separator()
 	}
 	if n.Type == "file" {
 		a.speakerMenu(m, n, l)
-		a.fileMenu(c, m, n)
+		a.fileMenu(m, n)
 		return
 	}
 	a.videoMenu(m, n)
 }
 
 func (a *App) videoMenu(m *ui.Menu, n *doc.Node) {
+	if n == nil {
+		return
+	}
 	edit := a.canChangePage()
 	label := locales.VideoAddNotes()
 	if strings.TrimSpace(n.Str("notes")) != "" {
 		label = locales.VideoEditNotes()
 	}
-	if m.Item(label).Disabled(!edit).Chosen() {
+	m.Item(label).Disabled(!edit).OnClick(func() {
 		a.dialogs.openVideoNotes(n)
-	}
+		if a.revSig != nil {
+			a.touch()
+		}
+	})
 	v, ok := doc.ParseVideoURL(n.Str("url"))
 	if ok && web.HasCaptions(v) {
-		if m.Item(locales.VideoSummarize()).Disabled(!edit || !a.hub.Available()).Chosen() {
+		m.Item(locales.VideoSummarize()).Disabled(!edit || a.hub == nil || !a.hub.Available()).OnClick(func() {
 			title := n.Str("title")
 			if title == "" {
 				title = a.videoInfoOf(v).title
@@ -596,40 +759,78 @@ func (a *App) videoMenu(m *ui.Menu, n *doc.Node) {
 			}
 			a.openPageAgent()
 			a.hub.Chat(a.page.id, locales.VideoSummarizePrompt(title), []string{n.ID})
-		}
+			if a.revSig != nil {
+				a.touch()
+			}
+		})
 	}
 }
 
 func (d *dialogs) openVideoNotes(n *doc.Node) {
+	if n == nil {
+		return
+	}
 	d.notesOpen, d.notesBlock, d.notesText, d.notesFile = true, n.ID, n.Str("notes"), n.Type == "file"
+	d.touch()
 }
 
-func (a *App) videoNotesDialog(c *ui.Context) {
-	pal := theme.Of(c)
+func (a *App) videoNotesDialog() {
+	a.ensureMounted()
 	d := &a.dialogs
-	dialog(c, &d.notesOpen, 560, func() {
-		title, hint := locales.VideoNotesTitle(), locales.VideoNotesHint()
-		if d.notesFile {
-			title, hint = locales.CardNotesTitle(), locales.CardNotesHint()
-		}
-		dialogHeader(c, title, hint, &d.notesOpen)
-		ui.Column(c).Padding(0, 20, 20).Gap(12).Children(func() {
-			ui.TextArea(c.Key("notes"), &d.notesText).Height(260).FontSize(14).Font(theme.PageFamily(d.notesText)).
-				Placeholder(locales.VideoNotesPlaceholder()).AutoFocus()
-			if over := utf8.RuneCountInString(doc.NormalizeNotes(d.notesText)) - doc.MaxNotes; over > 0 {
-				ui.Text(c, locales.VideoNotesTooLong(doc.MaxNotes)).FontSize(12.5).TextColor(pal.DangerText)
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
-					d.notesOpen = false
+	dialog(&d.notesOpen, 560, func() {
+		dialogHeader(
+			func() string {
+				a.track()
+				if d.notesFile {
+					return locales.CardNotesTitle()
 				}
-				notes := doc.NormalizeNotes(d.notesText)
-				save := primary(c, "save", "", locales.CommonSave()).Disabled(utf8.RuneCountInString(notes) > doc.MaxNotes)
-				if save.Clicked() && a.page != nil && a.canSaveIn(a.page.editor) {
-					d.notesOpen = false
-					a.setVideoNotes(d.notesBlock, notes)
+				return locales.VideoNotesTitle()
+			},
+			func() string {
+				a.track()
+				if d.notesFile {
+					return locales.CardNotesHint()
 				}
+				return locales.VideoNotesHint()
+			},
+			&d.notesOpen,
+		)
+		notesSig := bindPtr(a, &d.notesText)
+		ui.Column().Style(style.Padding(0, 20, 20), style.Gap(12)).Children(func() {
+			ui.TextArea(notesSig).
+				Placeholder(locales.VideoNotesPlaceholder()).Key("notes").
+				Style(
+					style.Height(260), style.FontSize(14),
+					style.Font(func() string {
+						theme.FontsChosen()
+						return theme.PageFamily(notesSig.Get())
+					}),
+				).
+				AutoFocus()
+			ui.Show(func() bool {
+				return utf8.RuneCountInString(doc.NormalizeNotes(notesSig.Get())) > doc.MaxNotes
+			}, func() {
+				ui.Text(locales.VideoNotesTooLong(doc.MaxNotes)).Style(style.FontSize(12.5), style.TextColor(theme.C.DangerText))
+			})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spacer()
+				button("cancel", "", locales.CommonCancel()).OnClick(func() {
+					d.notesOpen = false
+					a.touch()
+				})
+				primary("save", "", locales.CommonSave()).Disabled(func() bool {
+					return utf8.RuneCountInString(doc.NormalizeNotes(notesSig.Get())) > doc.MaxNotes
+				}).OnClick(func() {
+					notes := doc.NormalizeNotes(d.notesText)
+					if utf8.RuneCountInString(notes) > doc.MaxNotes {
+						return
+					}
+					if a.page != nil && a.canSaveIn(a.page.editor) {
+						d.notesOpen = false
+						a.setVideoNotes(d.notesBlock, notes)
+						a.touch()
+					}
+				})
 			})
 		})
 	})
@@ -652,6 +853,9 @@ func (a *App) setVideoNotes(id, notes string) {
 			}
 		}
 	})
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func videoAgent() string {

@@ -18,22 +18,20 @@ func (e *Editor) focusNode() *doc.Node {
 	return n
 }
 
-func (e *Editor) focusText() string {
-	if n := e.focusNode(); n != nil {
-		return n.Delta().Plain()
-	}
-	return ""
-}
-
 func (e *Editor) TextForRange(r ui.TextInputRange) (string, ui.TextInputRange) {
-	s := e.focusText()
+	n := e.focusNode()
+	if n == nil {
+		return "", ui.TextInputRange{}
+	}
+	s := n.Delta().Plain()
 	total := ui.UTF16Len(s)
 	r.Start, r.End = min(max(r.Start, 0), total), min(max(r.End, 0), total)
 	if r.End < r.Start {
 		r.End = r.Start
 	}
 	a, z := ui.UTF16ByteOffset(s, r.Start), ui.UTF16ByteOffset(s, r.End)
-	return s[a:z], r
+	rStart, rEnd := runeOff(n, r.Start), runeOff(n, r.End)
+	return s[a:z], ui.TextInputRange{Start: utf16Off(n, rStart), End: utf16Off(n, rEnd)}
 }
 
 func (e *Editor) Selection() ui.TextInputSelection {
@@ -186,20 +184,20 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 	}
 	sel := []rune(text)
 	toRune := func(units int) int {
-		u := 0
 		for i, r := range sel {
-			if u >= units {
+			w := utf16.RuneLen(r)
+			if units < w {
 				return i
 			}
-			u += utf16.RuneLen(r)
+			units -= w
 		}
 		return len(sel)
 	}
 	e.anchor = Pos{n.ID, from + toRune(selected.Start)}
 	e.focus = Pos{n.ID, from + toRune(selected.End)}
-	e.blink = time.Now()
+	e.blink = e.now()
 	e.reveal = n.ID
-	e.services.Invalidate()
+	e.notifyLocal()
 	if runes == 0 {
 		// A composition that ends with nothing is an edit like one that
 		// ends with text: what it replaced is gone.
@@ -347,20 +345,24 @@ func (e *Editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange
 	}
 	r.Start = min(max(r.Start, 0), total)
 	r.End = min(max(r.End, r.Start), total)
-	actual := r
-	at := ui.TextCaretPosition{Index: r.Start}
-	if r.Start == r.End && r.Start == utf16Off(n, e.focus.Off) {
+	rStart, rEnd := runeOff(n, r.Start), runeOff(n, r.End)
+	actual := ui.TextInputRange{Start: utf16Off(n, rStart), End: utf16Off(n, rEnd)}
+	at := ui.TextCaretPosition{Index: rStart}
+	if rStart == rEnd && rStart == e.focus.Off {
 		at.Affinity = e.affinity
 	}
-	b := l.layout.CaretAt(at)
-	if r.End > r.Start {
-		if rects := l.layout.SelectionRects(r); len(rects) > 0 {
-			b = rects[0]
+	cx, cy, ch := l.layout.CaretAt(at)
+	b := ui.Rect{X: cx, Y: cy, W: 1, H: ch}
+	if rEnd > rStart {
+		if rects := l.layout.Selection(rStart, rEnd); len(rects) > 0 {
+			sr := rects[0]
+			b = ui.Rect{X: sr.X, Y: sr.Y, W: sr.W, H: sr.H}
 			if len(rects) > 1 {
-				for _, line := range l.layout.Lines() {
-					if r.Start < line.End {
-						if actual.End > line.End {
-							actual.End = line.End
+				for _, line := range l.layout.Lines {
+					if rStart < line.End {
+						endU16 := utf16Off(n, line.End)
+						if actual.End > endU16 {
+							actual.End = endU16
 						}
 						break
 					}
@@ -386,7 +388,8 @@ func (e *Editor) IndexForPoint(p ui.Point) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	return l.layout.IndexAt(ui.Point{X: p.X - rel.X - l.x, Y: p.Y - rel.Y - l.y}), true
+	runeIdx := l.layout.IndexAt(p.X-rel.X-l.x, p.Y-rel.Y-l.y)
+	return utf16Off(n, runeIdx), true
 }
 
 func (e *Editor) hit(wx, wy float32) (Pos, ui.TextAffinity, bool) {
@@ -422,10 +425,10 @@ func (e *Editor) hit(wx, wy float32) (Pos, ui.TextAffinity, bool) {
 	if l == nil {
 		return Pos{best.ID, 0}, ui.TextDownstream, true
 	}
-	_, h := l.layout.Size()
+	h := l.layout.Height
 	y := min(max(wy-r.Y-l.y, 0), max(h-1, 0))
-	at := l.layout.PositionAt(ui.Point{X: wx - r.X - l.x, Y: y})
-	return Pos{best.ID, runeOff(best, at.Index)}, at.Affinity, true
+	at := l.layout.PositionAt(wx-r.X-l.x, y)
+	return Pos{best.ID, at.Index}, at.Affinity, true
 }
 
 func (e *Editor) caretRect(p Pos) (ui.Rect, bool) {
@@ -441,14 +444,12 @@ func (e *Editor) caretRect(p Pos) (ui.Rect, bool) {
 	if l == nil {
 		return ui.Rect{}, false
 	}
-	c := l.layout.CaretAt(e.caretPosition(n, p))
-	c.X += box.X + l.x
-	c.Y += box.Y + l.y
-	return c, true
+	cx, cy, ch := l.layout.CaretAt(e.caretPosition(n, p))
+	return ui.Rect{X: cx + box.X + l.x, Y: cy + box.Y + l.y, W: 1, H: ch}, true
 }
 
-func (e *Editor) caretPosition(n *doc.Node, p Pos) ui.TextCaretPosition {
-	at := ui.TextCaretPosition{Index: utf16Off(n, p.Off)}
+func (e *Editor) caretPosition(_ *doc.Node, p Pos) ui.TextCaretPosition {
+	at := ui.TextCaretPosition{Index: p.Off}
 	if p == e.focus {
 		at.Affinity = e.affinity
 	}
@@ -493,7 +494,7 @@ func (e *Editor) rtl(n *doc.Node) bool {
 	if l == nil {
 		return false
 	}
-	lines := l.layout.Lines()
+	lines := l.layout.Lines
 	return len(lines) > 0 && lines[0].RTL
 }
 
@@ -502,12 +503,11 @@ func (e *Editor) lineEdges(n *doc.Node, off int, side ui.TextAffinity) (start, e
 	if l == nil {
 		return 0, textLen(n), false
 	}
-	u := utf16Off(n, off)
-	lines := l.layout.Lines()
+	lines := l.layout.Lines
 	for i, line := range lines {
 		wraps = i+1 < len(lines) && lines[i+1].Start == line.End
-		if u < line.End || u == line.End && (!wraps || side == ui.TextUpstream) || i == len(lines)-1 {
-			return runeOff(n, line.Start), runeOff(n, line.End), wraps
+		if off < line.End || off == line.End && (!wraps || side == ui.TextUpstream) || i == len(lines)-1 {
+			return line.Start, line.End, wraps
 		}
 	}
 	return 0, textLen(n), false
@@ -555,7 +555,7 @@ func (e *Editor) horizontal(dir int, word, line, extend bool) {
 		from := e.caretPosition(n, p)
 		to := l.MoveCaret(from, dir)
 		if edge = to == from; !edge {
-			p.Off, side = runeOff(n, to.Index), to.Affinity
+			p.Off, side = to.Index, to.Affinity
 		}
 	case !word && !edge && forward < 0:
 		p.Off = e.prevStop(n, p.Off)
@@ -649,11 +649,11 @@ func (e *Editor) vertical(dir int, extend bool) {
 	if n.IsText() {
 		if l := e.layoutOf(n); l != nil {
 			box, _ := e.box(n.ID)
-			_, h := l.layout.Size()
+			h := l.layout.Height
 			y := caret.Y - box.Y - l.y + caret.H/2 + float32(dir)*caret.H
 			if y >= 0 && y < h {
-				at := l.layout.PositionAt(ui.Point{X: x - box.X - l.x, Y: y})
-				e.moveToSide(Pos{n.ID, runeOff(n, at.Index)}, at.Affinity, extend)
+				at := l.layout.PositionAt(x-box.X-l.x, y)
+				e.moveToSide(Pos{n.ID, at.Index}, at.Affinity, extend)
 				return
 			}
 		}
@@ -683,16 +683,16 @@ func (e *Editor) vertical(dir int, extend bool) {
 		e.moveTo(Pos{next.ID, off}, extend)
 		return
 	}
-	_, h := l.layout.Size()
+	h := l.layout.Height
 	y := float32(1)
 	if dir < 0 {
 		y = max(h-2, 0)
 	}
-	at := l.layout.PositionAt(ui.Point{X: x - box.X - l.x, Y: y})
-	e.moveToSide(Pos{next.ID, runeOff(next, at.Index)}, at.Affinity, extend)
+	at := l.layout.PositionAt(x-box.X-l.x, y)
+	e.moveToSide(Pos{next.ID, at.Index}, at.Affinity, extend)
 }
 
-func (e *Editor) menuKey(ev ui.InputEvent) bool {
+func (e *Editor) menuKey(ev ui.KeyEvent) bool {
 	if e.trigger == nil {
 		return false
 	}
@@ -703,60 +703,104 @@ func (e *Editor) menuKey(ev ui.InputEvent) bool {
 	case ui.KeyDown:
 		if len(e.menuItems) > 0 {
 			e.menuIndex = (e.menuIndex + 1) % len(e.menuItems)
+			e.setTrigger(e.trigger)
 		}
 		return true
 	case ui.KeyUp:
 		if len(e.menuItems) > 0 {
 			e.menuIndex = (e.menuIndex - 1 + len(e.menuItems)) % len(e.menuItems)
+			e.setTrigger(e.trigger)
 		}
 		return true
 	case ui.KeyEnter, ui.KeyTab:
 		if e.menuIndex < len(e.menuItems) {
 			t, item := *e.trigger, e.menuItems[e.menuIndex]
-			e.trigger = nil
+			e.setTrigger(nil)
 			e.Host.Pick(t, item)
 			return true
 		}
-		e.trigger = nil
+		e.setTrigger(nil)
 		return false
 	case ui.KeyEscape:
-		e.trigger = nil
+		e.setTrigger(nil)
 		return true
 	}
 	return false
 }
 
-func (e *Editor) HandleInput(ev ui.InputEvent) bool {
+type editorClient struct{ *Editor }
+
+func (c editorClient) NoInputMethod() bool { return false }
+func (c editorClient) ReadOnly() bool      { return c.Editor.ReadOnly }
+
+func (c editorClient) Command(name string, run bool) bool {
+	e := c.Editor
+	switch name {
+	case "copy", "selectAll":
+		if !run {
+			return name == "selectAll" || !e.Collapsed() || e.blockSelected()
+		}
+	case "cut", "delete":
+		if e.ReadOnly {
+			return false
+		}
+		if !run {
+			return !e.Collapsed() || e.blockSelected()
+		}
+	case "paste", "pasteAndMatchStyle":
+		if e.ReadOnly {
+			return false
+		}
+		if !run {
+			return true
+		}
+	case "undo":
+		if e.ReadOnly {
+			return false
+		}
+		if !run {
+			return len(e.undo) > 0
+		}
+	case "redo":
+		if e.ReadOnly {
+			return false
+		}
+		if !run {
+			return len(e.redo) > 0
+		}
+	default:
+		return false
+	}
+	return e.command(name)
+}
+
+func (e *Editor) handlePointer(ev ui.PointerEvent) {
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		wx, wy := ev.X+e.root.X, ev.Y+e.root.Y
 		if ev.Button != 0 {
-			e.menuBlock, e.menuAt = "", Pos{}
-			if p, _, ok := e.hit(wx, wy); ok {
-				e.menuBlock, e.menuAt = p.ID, p
-			}
-			return false
+			return
 		}
 		p, side, ok := e.hit(wx, wy)
 		if !ok {
-			return false
+			return
 		}
-		e.trigger = nil
-		e.linkOpen = false
+		e.setTrigger(nil)
+		e.setLinkOpen(false, "")
 		if n := e.node(p.ID); n != nil && (e.inCodeBar(n, wy) || e.inGutter(n, wx, wy)) || e.onChip(wx, wy) {
-			return false
+			return
 		}
 		if n := e.node(p.ID); n != nil && e.marker(n, wx, wy) {
 			switch n.Type {
 			case "todo_list":
 				e.ToggleChecked(n.ID)
-				return true
+				return
 			case "callout":
 				e.CycleTone(n.ID)
-				return true
+				return
 			case "toggle_list":
 				e.ToggleCollapsed(n.ID)
-				return true
+				return
 			}
 		}
 		if n := e.node(p.ID); n != nil && !n.IsText() && ev.Mods&ui.Shift == 0 {
@@ -764,7 +808,7 @@ func (e *Editor) HandleInput(ev ui.InputEvent) bool {
 				e.Select(p, p)
 				e.reveal = ""
 				e.BreakUndo()
-				return false
+				return
 			}
 		}
 		e.pressed = ""
@@ -772,7 +816,7 @@ func (e *Editor) HandleInput(ev ui.InputEvent) bool {
 			if link := e.linkUnder(p.ID, wx, wy); followable(link) {
 				if ev.Mods&ui.Cmd != 0 {
 					e.follow(link)
-					return true
+					return
 				}
 				if ev.Mods == 0 && (!e.ModClickLinks || e.ReadOnly) {
 					e.pressed = link
@@ -798,36 +842,31 @@ func (e *Editor) HandleInput(ev ui.InputEvent) bool {
 		}
 		e.BreakUndo()
 		e.dragging = ev.Clicks < 2
-		return true
-	case ui.InputPointerMove:
+		e.notify()
+	case ui.PointerMove:
 		if !e.dragging {
-			return false
+			return
 		}
 		if p, side, ok := e.hit(ev.X+e.root.X, ev.Y+e.root.Y); ok && (p != e.focus || side != e.affinity) {
 			e.pressed = ""
 			e.Select(e.anchor, p)
 			e.affinity = side
 		}
-		return true
-	case ui.InputPointerUp:
+	case ui.PointerRelease, ui.PointerCancel:
+		canceled := ev.Kind == ui.PointerCancel
 		if link := e.pressed; link != "" {
 			e.pressed, e.dragging = "", false
-			if !ev.Canceled {
+			if !canceled {
 				e.follow(link)
 			}
-			return true
+			e.notify()
+			return
 		}
 		if e.dragging {
 			e.dragging = false
-			return true
+			e.notify()
 		}
-		return false
-	case ui.InputCommand:
-		return e.command(ev.Text)
-	case ui.InputKeyDown:
-		return e.key(ev)
 	}
-	return false
 }
 
 // followable says whether a click can follow link: a link to a page or
@@ -851,7 +890,7 @@ func (e *Editor) follow(link string) {
 		return
 	}
 	if url := doc.SafeHref(link); url != "" {
-		e.services.OpenURL(url)
+		e.openURL(url)
 	}
 }
 
@@ -867,8 +906,8 @@ func (e *Editor) linkUnder(id string, wx, wy float32) string {
 	for _, run := range n.Delta() {
 		k := len([]rune(run.Text))
 		if run.Attrs.Href != "" {
-			for _, b := range l.layout.SelectionRects(ui.TextInputRange{Start: utf16Off(n, at), End: utf16Off(n, at+k)}) {
-				if b.Contains(x, y) {
+			for _, b := range l.layout.Selection(at, at+k) {
+				if ui.Rect(b).Contains(ui.Point{X: x, Y: y}) {
 					return run.Attrs.Href
 				}
 			}
@@ -950,11 +989,11 @@ func (e *Editor) emacsKey(key ui.Key, shift bool) bool {
 	default:
 		return false
 	}
-	e.services.Invalidate()
+	e.notify()
 	return true
 }
 
-func ctrlKeys(ev ui.InputEvent) ui.InputEvent {
+func ctrlKeys(ev ui.KeyEvent) ui.KeyEvent {
 	if ev.Mods&^ui.Shift != ui.Ctrl {
 		return ev
 	}
@@ -970,7 +1009,7 @@ func ctrlKeys(ev ui.InputEvent) ui.InputEvent {
 	return ev
 }
 
-func (e *Editor) key(ev ui.InputEvent) bool {
+func (e *Editor) key(ev ui.KeyEvent) bool {
 	if runtime.GOOS != "darwin" {
 		ev = ctrlKeys(ev)
 	}
@@ -1059,7 +1098,7 @@ func (e *Editor) key(ev ui.InputEvent) bool {
 		return true
 	case ui.KeyEscape:
 		if e.linkOpen {
-			e.linkOpen = false
+			e.setLinkOpen(false, "")
 			return true
 		}
 		if !e.Collapsed() {
@@ -1089,8 +1128,7 @@ func (e *Editor) key(ev ui.InputEvent) bool {
 		if e.Collapsed() || e.ReadOnly {
 			return false
 		}
-		e.linkDraft = e.LinkAt()
-		e.linkOpen = true
+		e.setLinkOpen(true, e.LinkAt())
 	case ui.KeyZ:
 		if shift {
 			e.Redo()
@@ -1102,6 +1140,6 @@ func (e *Editor) key(ev ui.InputEvent) bool {
 	default:
 		return false
 	}
-	e.services.Invalidate()
+	e.notify()
 	return true
 }

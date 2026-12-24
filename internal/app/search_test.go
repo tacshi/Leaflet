@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/store"
@@ -22,7 +23,7 @@ func TestSearchList(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openSearch()
-	tt := ui.NewTester(func(c *ui.Context) { a.searchDialog(c) }, 900, 700)
+	tt := newTester(t, func() { a.searchDialog() }, 900, 700)
 	tt.Frame()
 	tt.Type("plan")
 	tt.Frame()
@@ -57,11 +58,11 @@ func TestSearchHitStaysInTheAccent(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openSearch()
-	var accent ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		accent = c.Theme().Accent
-		a.searchDialog(c)
+	var accent style.Color
+	tt := newTester(t, func() {
+		theme.Apply()
+		accent = theme.Peek().Accent
+		a.searchDialog()
 	}, 900, 700)
 	tt.Frame()
 	tt.Type("plan")
@@ -86,7 +87,7 @@ func TestSearchByTag(t *testing.T) {
 	_, _ = a.st.CreatePage(store.NewPageOptions{Title: "Plan at home"})
 	a.reloadAll()
 	a.openSearch()
-	tt := ui.NewTester(func(c *ui.Context) { a.searchDialog(c) }, 900, 700)
+	tt := newTester(t, func() { a.searchDialog() }, 900, 700)
 	tt.Frame()
 	tt.Type("#work plan")
 	tt.Frame()
@@ -101,8 +102,8 @@ func TestSearchByTag(t *testing.T) {
 func TestSelectBox(t *testing.T) {
 	value := "en"
 	names := map[string]string{"en": "English", "fr": "French"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		selectBox(c, "lang", &value, []string{"en", "fr"}, func(s string) string { return names[s] }, 200)
+	tt := newTester(t, func() {
+		selectBox("lang", &value, []string{"en", "fr"}, func(s string) string { return names[s] }, 200)
 	}, 400, 300)
 	tt.Frame()
 	if err := tt.Click("English"); err != nil {
@@ -120,8 +121,8 @@ func TestSelectBox(t *testing.T) {
 
 func TestSelectBoxKeepsOneOfTwoAlike(t *testing.T) {
 	value := "p1"
-	tt := ui.NewTester(func(c *ui.Context) {
-		selectBox(c, "provider", &value, []string{"p1", "p2"}, func(string) string { return "OpenRouter" }, 200)
+	tt := newTester(t, func() {
+		selectBox("provider", &value, []string{"p1", "p2"}, func(string) string { return "OpenRouter" }, 200)
 	}, 400, 300)
 	tt.Frame()
 	tt.Frame()
@@ -131,7 +132,7 @@ func TestSelectBoxKeepsOneOfTwoAlike(t *testing.T) {
 }
 
 func TestMatchSpansFoldCase(t *testing.T) {
-	color := ui.RGB(200, 0, 0)
+	color := style.RGB(200, 0, 0)
 	for _, tc := range []struct{ text, query, want string }{
 		{"Café au lait", "CAFÉ", "Café"},
 		{"ΣΟΦΙΑ notes", "σοφια", "ΣΟΦΙΑ"},
@@ -145,7 +146,8 @@ func TestMatchSpansFoldCase(t *testing.T) {
 		whole, marked := "", ""
 		for _, s := range spans {
 			whole += s.Text
-			if s.Weight == 600 && s.Color == color {
+			res := style.Resolve(s.Style)
+			if res.FontWeight() == 600 && res.TextColor() == color {
 				marked += s.Text
 			}
 		}
@@ -167,7 +169,7 @@ func TestEnterWaitsForTheSearch(t *testing.T) {
 	}
 	posted := make(chan func(), 1)
 	a.post = func(fn func()) { posted <- fn }
-	tt := ui.NewTester(func(c *ui.Context) { a.searchDialog(c) }, 900, 700)
+	tt := newTester(t, func() { a.searchDialog() }, 900, 700)
 	tt.Frame()
 	tt.Type("quarterly")
 	tt.Key(0, ui.KeyEnter)

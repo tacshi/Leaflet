@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/internal/agents"
 	"leaflet/internal/doc"
 	"leaflet/internal/store"
@@ -25,7 +23,7 @@ func workspaceApp(t *testing.T) *App {
 
 func TestPanelWithNoPageIsTheWorkspaceAgents(t *testing.T) {
 	a := workspaceApp(t)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1100, 760)
+	tt := newTester(t, func() { a.view() }, 1100, 760)
 	tt.Frame()
 	for _, label := range []string{locales.TrayNewRecording(), locales.PageShowPanel()} {
 		if _, ok := tt.Find(label); !ok {
@@ -62,7 +60,7 @@ func TestAgentTabSwitchesToAllPages(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	a.panelOpen, a.panelTab = true, 0
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	if !tt.HasText(locales.PanelChatEmpty()) || !tt.HasText(locales.PanelTabComments()) {
 		t.Fatalf("the page's panel: %q", tt.Texts())
@@ -102,7 +100,7 @@ func TestSearchWithNoPageAsksTheWorkspaceAgent(t *testing.T) {
 	a := workspaceApp(t)
 	a.post = func(func()) {}
 	a.openSearch()
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1100, 760)
+	tt := newTester(t, func() { a.view() }, 1100, 760)
 	tt.Frame()
 	tt.Type("nothing like it")
 	tt.Frame()
@@ -150,7 +148,7 @@ func TestWorkspaceEditOpensThePage(t *testing.T) {
 	sess.Messages = []*agents.Message{{Mine: true, Text: "Start notes"}, {Text: "Started them.", RunID: "r1"},
 		{Mine: true, Text: "Save the article"}, {Text: "Saved it.", RunID: "r2"}}
 	a.openWorkspace()
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1100, 760)
+	tt := newTester(t, func() { a.view() }, 1100, 760)
 	tt.Frame()
 	if err := tt.Click(locales.CommonUndo()); err != nil {
 		t.Fatal(err)
@@ -180,7 +178,7 @@ func TestRunBarSaysWhatAPageMakingRunDid(t *testing.T) {
 	a.hub.Session(p.ID).Runs = []*agents.Run{{ID: "r1", Status: "done", AgentName: "Fake", At: time.Now(),
 		Ops:   []doc.Op{{Op: "create_page", Page: &doc.NewPage{ID: "x", Title: "Article"}}},
 		Edits: []agents.Edit{{Summary: summary, PageID: "x"}}}}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1100, 760)
+	tt := newTester(t, func() { a.view() }, 1100, 760)
 	tt.Frame()
 	if !tt.HasText(locales.PageRunDid("Fake", summary)) || tt.HasText(locales.PageRunEdited("Fake", 0)) {
 		t.Errorf("the bar says %q", tt.Texts())
@@ -213,7 +211,7 @@ func TestPanelShortcutWithNoPage(t *testing.T) {
 		Ops:   []doc.Op{{Op: "create_page", Page: &doc.NewPage{ID: made.ID, Title: "Article"}}},
 		Edits: []agents.Edit{{Summary: summary, PageID: made.ID}}}}
 	sess.Messages = []*agents.Message{{Mine: true, Text: "Save the article"}, {Text: "Saved it.", RunID: "r1"}}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1100, 760)
+	tt := newTester(t, func() { a.view() }, 1100, 760)
 	tt.Frame()
 	if err := tt.Click(summary); err != nil {
 		t.Fatal(err)
@@ -233,7 +231,7 @@ func TestPanelKeepsItsTabPastNoPage(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	a.panelOpen, a.panelTab, a.agentScope = true, 1, 0
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1100, 760)
+	tt := newTester(t, func() { a.view() }, 1100, 760)
 	tt.Frame()
 	a.show(Route{Kind: "home"})
 	tt.Frame()

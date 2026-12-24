@@ -67,6 +67,9 @@ func (a *App) signInWithSupabase() {
 	run := a.nextRun()
 	a.supa = supabaseState{run: run, step: stepBrowser, cancel: cancel}
 	a.signIn.err, a.signIn.info = "", ""
+	if a.revSig != nil {
+		a.touch()
+	}
 	cr := a.core()
 	go func() {
 		wait, stop := context.WithTimeout(ctx, 5*time.Minute)
@@ -111,10 +114,16 @@ func (a *App) chooseProject(p *supabaseapi.Project) {
 	a.signIn.err = ""
 	if p != nil {
 		a.supa.step = stepSetup
+		if a.revSig != nil {
+			a.touch()
+		}
 		go a.connectProject(ctx, cr, run, api, *p)
 		return
 	}
 	a.supa.step = stepCreating
+	if a.revSig != nil {
+		a.touch()
+	}
 	go func() {
 		created, err := provision.Create(ctx, api, org)
 		if err != nil {
@@ -171,6 +180,9 @@ func (a *App) cancelSupabase() {
 		a.supa.cancel()
 	}
 	a.supa = supabaseState{}
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func dashboardURL(ref string) string { return "https://supabase.com/dashboard/project/" + ref }

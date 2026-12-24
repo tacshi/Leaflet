@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents"
@@ -18,6 +19,31 @@ import (
 	syncsvc "leaflet/internal/sync"
 	"leaflet/locales"
 )
+
+func newTester(t testing.TB, view func(), w, h float32) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTester(view, w, h)
+	t.Cleanup(func() {
+		t.Helper()
+		if got := tt.Untracked(); len(got) != 0 {
+			t.Errorf("untracked reads: %v", got)
+		}
+		if got := tt.OwnedWrites(); len(got) != 0 {
+			t.Errorf("owned writes: %v", got)
+		}
+		if got := tt.StoreWrites(); len(got) != 0 {
+			t.Errorf("store writes: %v", got)
+		}
+		if got := tt.StaticEffects(); len(got) != 0 {
+			t.Errorf("static effects: %v", got)
+		}
+		if got := tt.DisposedMemos(); len(got) != 0 {
+			t.Errorf("disposed memos: %v", got)
+		}
+		tt.Close()
+	})
+	return tt
+}
 
 func templatesApp(t *testing.T) *App {
 	t.Helper()
@@ -31,6 +57,17 @@ func templatesApp(t *testing.T) *App {
 	}
 	be := remote.New(remote.Config(), st)
 	a := &App{st: st, backend: be, sync: syncsvc.New(st, be), session: st.Session(), rec: recording.NewController(st, be)}
+	t.Cleanup(func() {
+		if a.page != nil && a.page.live != nil {
+			a.page.live.Close()
+		}
+		if a.widthsTimer != nil {
+			a.widthsTimer.Stop()
+		}
+		if a.viewTimer != nil {
+			a.viewTimer.Stop()
+		}
+	})
 	a.reloadAll()
 	return a
 }
@@ -155,8 +192,8 @@ func TestStartFromTemplate(t *testing.T) {
 
 	a.newPage("", "")
 	blank := a.page.id
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { a.emptyActions(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { a.emptyActions() })
 	}, 600, 500)
 	tt.Frame()
 	if _, ok := tt.Find("Problem"); !ok {
@@ -196,7 +233,7 @@ func TestDeleteOpenPageFromItsMenu(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(tpl.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Page actions"); err != nil {
 		t.Fatal(err)
@@ -217,8 +254,8 @@ func TestStarterTemplates(t *testing.T) {
 	a := templatesApp(t)
 	a.newPage("", "")
 	blank := a.page.id
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { a.emptyActions(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { a.emptyActions() })
 	}, 600, 900)
 	tt.Frame()
 	for _, s := range []string{"Templates", "Meeting notes", "To-do list", "Project brief", "Journal", "Agenda, notes and action items"} {
@@ -357,7 +394,7 @@ func TestDefaultTemplate(t *testing.T) {
 	diary, _ := a.st.CreatePage(store.NewPageOptions{Title: "Diary"})
 	a.reloadAll()
 	a.openPage(diary.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1200, 800)
+	tt := newTester(t, func() { a.view() }, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Page actions"); err != nil {
 		t.Fatal(err)
@@ -389,8 +426,8 @@ func TestDefaultTemplate(t *testing.T) {
 func TestDeleteStarter(t *testing.T) {
 	a := templatesApp(t)
 	a.newPage("", "")
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { a.emptyActions(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() { a.emptyActions() })
 	}, 600, 900)
 	tt.Frame()
 	for range 20 {
@@ -419,7 +456,7 @@ func TestDeleteStarter(t *testing.T) {
 	if !ok {
 		t.Fatalf("no menu button in %v", tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click("Template actions"); err != nil {
 		t.Fatal(err)
@@ -574,7 +611,7 @@ func TestEmptyTemplate(t *testing.T) {
 	if kids := a.children(a.page.id); len(kids) != 1 || a.page.title != "Empty" {
 		t.Errorf("subpages %+v, title %q", kids, a.page.title)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	tt.Frame()
 	a.caretAtEnd()
 	a.page.titleLeave = true

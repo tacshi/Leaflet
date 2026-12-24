@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -11,29 +12,43 @@ import (
 // DIPs large, of weight and ink, with its marks as a page shows them: as
 // a fact card's values and note show it, outside the editor. A link is
 // colored and underlined; a formula in the line shows its TeX as code.
-func InlineSpans(md string, size float32, weight int, ink ui.Color, pal *theme.Palette) []ui.Span {
+func InlineSpans(md string, size float32, weight int, ink style.Color, pal *theme.Palette) []ui.Span {
 	d := doc.FromMarkdown(md)
 	code := theme.CodeFamily(d.Plain())
 	out := make([]ui.Span, 0, len(d))
 	for _, r := range d {
 		a := r.Attrs
-		s := ui.Span{Text: r.Text, Size: size, Weight: weight, Color: ink, Italic: a.Italic, Underline: a.Under, Strikethrough: a.Strike}
+		w, font, fs, fg := weight, "", size, ink
+		var bg style.Color
+		var radius float32
+		under := a.Under
 		if a.Bold {
-			s.Weight = max(weight, 700)
+			w = max(weight, 700)
 		}
 		if a.Code || a.Math {
-			s.Font, s.Size, s.Background, s.Radius = code, size*0.9, pal.Ground, 3
+			font, fs, bg, radius = code, size*0.9, pal.Ground, 3
 		}
 		if a.Href != "" {
-			s.Color, s.Underline = pal.AccentText, true
+			fg, under = pal.AccentText, true
 		}
 		if a.Color != "" {
-			s.Color = textColor(a.Color, pal)
+			fg = textColor(a.Color, pal)
 		}
 		if a.Background != "" {
-			s.Background = hexColor(a.Background)
+			bg = hexColor(a.Background)
 		}
-		out = append(out, s)
+		attrs := []style.Attr{style.FontSize(fs), style.FontWeight(style.Weight(w)), style.TextColor(fg),
+			style.Italic(a.Italic), style.Underline(under), style.Strikethrough(a.Strike)}
+		if font != "" {
+			attrs = append(attrs, style.Font(font))
+		}
+		if bg.IsSet() {
+			attrs = append(attrs, style.Background(bg))
+		}
+		if radius > 0 {
+			attrs = append(attrs, style.Radius(radius))
+		}
+		out = append(out, ui.Span{Text: r.Text, Style: style.Of(attrs...)})
 	}
 	return out
 }

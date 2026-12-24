@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -30,6 +31,7 @@ type agentWatch struct {
 	// shown is whether the window shows, or would without one, as in tests.
 	shown bool
 	idle  *time.Timer
+	rev   *ui.Signal[uint64]
 
 	act    mcp.Activity
 	at     time.Time    // when act came in
@@ -53,12 +55,31 @@ type agentWatch struct {
 	jump       bool
 	settle     int
 	aim        float32
-	scroll     ui.ScrollState
-	view       ui.Handle
+	scroll     *ui.ScrollState
+	view       ui.Element
 	hovered    bool
 	// hushed is whether the user closed the window, which then stays away
 	// until the agents pause for watchHush.
 	hushed bool
+}
+
+func (w *agentWatch) ensureUI() {
+	if w.rev == nil {
+		w.rev = ui.NewSignal(uint64(0))
+	}
+	if w.scroll == nil {
+		w.scroll = ui.NewScrollState()
+	}
+}
+
+func (w *agentWatch) track() {
+	w.ensureUI()
+	w.rev.Get()
+}
+
+func (w *agentWatch) touch() {
+	w.ensureUI()
+	w.rev.Set(w.rev.Peek() + 1)
 }
 
 const (
@@ -161,7 +182,7 @@ func (a *App) agentEdited(act mcp.Activity) {
 // gone to does.
 func (a *App) lightBlocks(ids []string) {
 	ps := a.page
-	if len(ids) == 0 {
+	if ps == nil || len(ids) == 0 {
 		return
 	}
 	if ps.lit == nil {
@@ -170,8 +191,11 @@ func (a *App) lightBlocks(ids []string) {
 	for _, id := range ids {
 		light(ps.tinted, ps.lit, id)
 	}
-	if a.win != nil {
-		a.win.Invalidate()
+	if ps.editor != nil {
+		ps.editor.Refresh()
+	}
+	if a.revSig != nil {
+		a.touch()
 	}
 }
 
@@ -201,7 +225,7 @@ func (w *agentWatch) take(act mcp.Activity, c *doc.Content, now time.Time, host 
 		w.ed = editor.New(without(c, pending), host)
 		w.ed.ReadOnly = true
 		w.ed.Tinted = w.tinted
-		w.scroll, w.follow, w.jump = ui.ScrollState{}, "", true
+		w.scroll, w.follow, w.jump = ui.NewScrollState(), "", true
 	}
 	for _, id := range act.Changed {
 		light(w.tinted, w.lit, id)
@@ -219,6 +243,9 @@ func (w *agentWatch) take(act mcp.Activity, c *doc.Content, now time.Time, host 
 		w.followTo(act.Near)
 	}
 	w.pending, w.act, w.target, w.at = pending, act, c, now
+	if w.rev != nil {
+		w.touch()
+	}
 }
 
 // without is c without the blocks hidden names, each with what is in it.
@@ -254,7 +281,10 @@ func (w *agentWatch) advance(now time.Time) time.Duration {
 	if len(w.pending) > 0 {
 		soon(max(w.next.Sub(now), time.Millisecond))
 	}
-	soon(dim(w.tinted, w.lit, now, watchLit))
+	if dimWake := dim(w.tinted, w.lit, now, watchLit); w.ed != nil {
+		w.ed.Refresh()
+		soon(dimWake)
+	}
 	return wake
 }
 
@@ -297,7 +327,7 @@ func (a *App) showWatch() {
 	if !w.win.IsVisible() {
 		w.win.ShowInactive()
 	}
-	w.win.Invalidate()
+	w.win.Update(func() { w.touch() })
 }
 
 func (a *App) newWatchWindow() *mygo.Window {
@@ -372,8 +402,11 @@ func (a *App) resetWatch() {
 	w := &a.watch
 	w.act, w.at, w.target, w.ed = mcp.Activity{}, time.Time{}, nil, nil
 	w.tinted, w.lit, w.pending = nil, nil, nil
-	w.follow, w.jump, w.hushed = "", false, false
+	w.scroll, w.follow, w.jump, w.hushed = nil, "", false, false
 	a.startWatch()
+	if w.rev != nil {
+		w.touch()
+	}
 }
 
 // hushWatch hides the window as the user closed it: it stays away until the
@@ -413,83 +446,191 @@ func (a *App) openWatched() {
 }
 
 func (a *App) redrawWatch() {
-	if w := a.watch.win; w != nil {
-		w.Invalidate()
+	if win := a.watch.win; win != nil {
+		win.Update(func() { a.watch.touch() })
+	} else if a.watch.rev != nil {
+		a.watch.touch()
 	}
 }
 
-func (a *App) watchView(c *ui.Context) {
-	theme.Apply(c)
-	pal := theme.Of(c)
+func (a *App) watchView() {
+	c := ui.Current()
+	theme.Apply()
+	a.ensureMounted()
 	w := &a.watch
-	root := ui.Column(c.Key("live-edits")).Fill().Background(pal.Surface)
-	if w.ed == nil {
-		return
-	}
-	w.hovered = root.Hovered()
-	now := c.Now()
-	if d := w.advance(now); d > 0 {
-		c.After(d)
-	}
-	busy := len(w.pending) > 0 || now.Sub(w.at) < watchBusy
-	if busy && len(w.pending) == 0 {
-		c.After(watchBusy - now.Sub(w.at))
-	}
-	title := a.pageTitleOf(w.act.PageID)
-	width, _ := c.Size()
+	w.ensureUI()
+	root := ui.Column().Key("live-edits").Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.C.Surface),
+	).OnHover(func(in bool) {
+		w.hovered = in
+	})
 	root.Children(func() {
-		ui.Row(c.Key("head")).FillWidth().Padding(10, 8, 10, 14).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
-			avatar(c, w.act.ShownAgent(), 26, true)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				if busy {
-					shimmer(c, locales.ExternalLiveEditsEditing(w.act.ShownAgent()), 12)
-				} else {
-					ui.Text(c, locales.ExternalLiveEditsEdited(w.act.ShownAgent())).FontSize(12).TextColor(pal.TextMuted).SingleLine()
-				}
-				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(pal.Text).SingleLine()
-			})
-			if iconButton(c, "open", "external-link", locales.ExternalLiveEditsOpen()).Clicked() {
-				a.update(a.openWatched)
-			}
-			if iconButton(c, "close", "x", locales.CommonClose()).Clicked() {
-				a.update(a.hushWatch)
-			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(pal.Divider)
-		w.followEdit(c)
-		// The part being changed, without a scroll bar, its edges fading
-		// into what is above and below.
-		body := ui.Box(c.Key("body")).Grow(1).FillWidth().Clip()
-		jumping := w.jump
-		body.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if jumping {
-				// Covered rather than hidden: the editor places its blocks
-				// where it last drew them.
-				p.Fill(r, pal.Surface, 0)
+		ui.DynamicOn(func() *editor.Editor {
+			w.track()
+			return w.ed
+		}, func(ed *editor.Editor) {
+			if ed == nil {
 				return
 			}
-			const fade = 20
-			if w.scroll.Y > 1 {
-				p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: fade}, ui.LinearGradient{From: pal.Surface, To: pal.Surface.Alpha(0), Angle: 180}, 0)
+			pageID := w.act.PageID
+			sc := w.scroll
+			if sc == nil {
+				sc = ui.NewScrollState()
+				w.scroll = sc
 			}
-			if w.scroll.Y < w.scroll.MaxY-1 {
-				p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - fade, W: r.W, H: fade}, ui.LinearGradient{From: pal.Surface.Alpha(0), To: pal.Surface, Angle: 180}, 0)
+			busySig := ui.NewSignal(false)
+			var stopAdvance, stopBusy func()
+			cancelTimers := func() {
+				if stopAdvance != nil {
+					stopAdvance()
+					stopAdvance = nil
+				}
+				if stopBusy != nil {
+					stopBusy()
+					stopBusy = nil
+				}
 			}
-		})
-		body.Children(func() {
-			// Room after the page, for its last block to show where any other
-			// would, with what comes before it.
-			tail := max(w.view.Bounds(c).H*(1-watchAt), 28)
-			ui.Scroll(c.Key("body:" + w.act.PageID)).TrackScroll(&w.scroll).Scrollbars(false).Fill().Bind(&w.view).Children(func() {
-				ui.Column(c).FillWidth().Padding(12, watchPadX, tail).Children(func() {
-					w.ed.SetWidth(max(width-2*watchPadX, 160))
-					w.ed.Size = watchTextSize
-					w.ed.View(c)
+			ui.OnCleanup(cancelTimers)
+			ui.Watch(w.rev.Get, func(uint64, uint64) {
+				cancelTimers()
+				now := c.Now()
+				if d := w.advance(now); d > 0 {
+					stopAdvance = c.After(d, func() {
+						stopAdvance = nil
+						w.touch()
+					})
+				}
+				busy := len(w.pending) > 0 || now.Sub(w.at) < watchBusy
+				busySig.Set(busy)
+				if busy && len(w.pending) == 0 {
+					if left := watchBusy - now.Sub(w.at); left > 0 {
+						stopBusy = c.After(left, func() {
+							stopBusy = nil
+							w.touch()
+						})
+					}
+				}
+			})
+
+			title := func() string {
+				w.track()
+				a.track()
+				return a.pageTitleOf(w.act.PageID)
+			}
+			agentName := func() string {
+				w.track()
+				return w.act.ShownAgent()
+			}
+
+			ui.Row().Key("head").Style(s.Width(s.Fill), s.Padding(10, 8, 10, 14), s.Gap(10), s.Align(s.Center)).DragWindow().Children(func() {
+				ui.DynamicOn(agentName, func(name string) {
+					avatar(name, 26, true)
+				})
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+					ui.Show(busySig.Get, func() {
+						ui.DynamicOn(agentName, func(name string) {
+							shimmer(locales.ExternalLiveEditsEditing(name), 12)
+						})
+					}, func() {
+						ui.Text(func() string {
+							return locales.ExternalLiveEditsEdited(agentName())
+						}).Style(s.FontSize(12), s.TextColor(theme.C.TextMuted), s.SingleLine(true))
+					})
+					ui.Text(title).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(theme.C.Text), s.SingleLine(true))
+				})
+				iconButton("open", "external-link", locales.ExternalLiveEditsOpen()).OnClick(func() {
+					a.update(a.openWatched)
+				})
+				iconButton("close", "x", locales.CommonClose()).OnClick(func() {
+					a.update(a.hushWatch)
 				})
 			})
-		})
-		ui.Row(c.Key("foot")).FillWidth().Padding(8, 14).BorderWidth(1, 0, 0, 0).BorderColor(pal.Divider).Children(func() {
-			ui.Text(c, editSummary(w.act, title)).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.C.Divider))
+
+			// The part being changed, without a scroll bar, its edges fading
+			// into what is above and below.
+			body := ui.Box().Key("body").Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip))
+			body.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				pal := theme.Peek()
+				if w.jump {
+					// Covered rather than hidden: the editor places its blocks
+					// where it last drew them.
+					p.Fill(r, pal.Surface, 0)
+					return
+				}
+				const fade = 20
+				y := ui.Untrack(sc.Y)
+				maxY := ui.Untrack(sc.MaxY)
+				if y > 1 {
+					p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: fade}, ui.LinearGradient{From: pal.Surface, To: pal.Surface.Alpha(0), Angle: 180}, 0)
+				}
+				if y < maxY-1 {
+					p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - fade, W: r.W, H: fade}, ui.LinearGradient{From: pal.Surface.Alpha(0), To: pal.Surface, Angle: 180}, 0)
+				}
+			})
+			ui.Effect(func() {
+				theme.Of()
+				sc.Y()
+				sc.MaxY()
+				body.Repaint()
+			})
+
+			tailSig := ui.NewSignal(float32(max(watchH*(1-watchAt), 28)))
+			var stopFollow func()
+			ui.OnCleanup(func() {
+				if stopFollow != nil {
+					stopFollow()
+					stopFollow = nil
+				}
+			})
+			ui.AfterFrame(func() {
+				if w.ed != ed {
+					return
+				}
+				if vh := w.view.Bounds().H; vh > 0 {
+					if next := max(vh*(1-watchAt), 28); math.Abs(float64(next-tailSig.Peek())) > 0.5 {
+						tailSig.Set(next)
+					}
+				}
+				if stopFollow != nil {
+					stopFollow()
+					stopFollow = nil
+				}
+				if w.followEdit(body) {
+					stopFollow = c.After(16*time.Millisecond, func() {
+						stopFollow = nil
+						w.touch()
+					})
+				}
+			})
+
+			body.Children(func() {
+				// Room after the page, for its last block to show where any other
+				// would, with what comes before it.
+				ui.ScrollView().Key("body:"+pageID).TrackScroll(sc).Scrollbars(false).
+					Style(s.Width(s.Fill), s.Height(s.Fill)).Ref(&w.view).Children(func() {
+					ui.Column().Style(
+						s.Width(s.Fill),
+						s.Dynamic(func() s.Attr {
+							return s.Padding(12, watchPadX, tailSig.Get())
+						}),
+					).Children(func() {
+						ed.Size = watchTextSize
+						ui.Watch(func() float32 {
+							return c.Size().Get().Width
+						}, func(width, _ float32) {
+							ed.SetWidth(max(width-2*watchPadX, 160))
+						})
+						ed.View()
+					})
+				})
+			})
+			ui.Row().Key("foot").Style(s.Width(s.Fill), s.Padding(8, 14), s.BorderColor(theme.C.Divider), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Text(func() string {
+					w.track()
+					return editSummary(w.act, title())
+				}).Style(s.FontSize(12), s.TextColor(theme.C.TextMuted), s.SingleLine(true))
+			})
 		})
 	})
 }
@@ -518,41 +659,51 @@ func (w *agentWatch) reveal(id string) {
 
 // followEdit scrolls the block to follow to watchAt of the view: at once for
 // a page the window has just taken up, smoothly after, and again as the
-// editor lays it out and knows better where it is.
-func (w *agentWatch) followEdit(c *ui.Context) {
+// editor lays it out and knows better where it is. It reports whether it
+// needs another frame in 16 ms to finish settling.
+func (w *agentWatch) followEdit(body ui.Element) bool {
+	if w.ed == nil || w.scroll == nil {
+		return false
+	}
+	wasJump := w.jump
+	defer func() {
+		if wasJump && !w.jump && body.Valid() {
+			body.Repaint()
+		}
+	}()
 	if w.follow == "" {
 		if len(w.pending) == 0 {
 			w.jump = false
 		}
-		return
+		return false
 	}
 	w.reveal(w.follow)
 	top, ok := w.ed.BlockTop(w.follow)
-	view := w.view.Bounds(c)
+	view := w.view.Bounds()
 	if !ok || view.H == 0 {
 		if w.followWait++; w.followWait > 30 {
 			w.follow, w.jump = "", false
-		} else {
-			c.After(16 * time.Millisecond)
+			return false
 		}
-		return
+		return true
 	}
-	y := max(w.scroll.Y+top-view.Y-view.H*watchAt, 0)
+	curY := ui.Untrack(w.scroll.Y)
+	y := max(curY+top-view.Y-view.H*watchAt, 0)
 	switch {
 	case w.jump:
-		w.scroll.Y = y
+		w.scroll.ScrollTo(0, y)
 	case w.settle == watchSettle || math.Abs(float64(y-w.aim)) > 2:
 		w.scroll.ScrollTo(0, y, ui.Smooth)
 	}
 	w.aim = y
-	if !w.jump && w.scroll.Scrolling() {
-		return // the glide draws the frames that follow it
+	if !w.jump && ui.Untrack(w.scroll.Scrolling) {
+		return false // the glide draws the frames that follow it
 	}
 	if w.settle--; w.settle > 0 {
-		c.After(16 * time.Millisecond)
-		return
+		return true
 	}
 	w.follow, w.jump = "", false
+	return false
 }
 
 // editSummary says what an agent's edit did, as an in-app agent's edits say.
@@ -587,55 +738,57 @@ func (h watchHost) OpenPage(id string) {
 	})
 }
 
-func (h watchHost) Image(c *ui.Context, n *doc.Node) (ui.ImageSource, *ui.VideoPlayer, bool) {
-	pic, _, failed := h.a.blockImage(c, n, h.a.redrawWatch)
+func (h watchHost) Image(n *doc.Node) (ui.ImageSource, *ui.VideoPlayer, bool) {
+	pic, _, failed := h.a.blockImage(n, h.a.redrawWatch)
 	return pic, nil, failed
 }
 
-func (h watchHost) Embed(c *ui.Context, n *doc.Node, _ float32) {
+func (h watchHost) Embed(n *doc.Node, _ float32) {
 	_, source := doc.BlockSource(n)
 	switch n.Type {
 	case "math_equation":
-		blockCard(c, n, "sigma", locales.HostSlashMath(), source)
+		blockCard(n, "sigma", locales.HostSlashMath(), source)
 	case "diagram":
-		blockCard(c, n, "workflow", locales.HostSlashDiagram(), source)
+		blockCard(n, "workflow", locales.HostSlashDiagram(), source)
 	default:
-		blockCard(c, n, "code", cmp.Or(embedTitle(n), locales.HostSlashEmbed()), "")
+		blockCard(n, "code", cmp.Or(embedTitle(n), locales.HostSlashEmbed()), "")
 	}
 }
 
-func (h watchHost) Video(c *ui.Context, n *doc.Node, _ float32) {
-	blockCard(c, n, "play", cmp.Or(n.Str("title"), locales.HostSlashVideo()), n.Str("url"))
+func (h watchHost) Video(n *doc.Node, _ float32) {
+	blockCard(n, "play", cmp.Or(n.Str("title"), locales.HostSlashVideo()), n.Str("url"))
 }
 
-func (h watchHost) Card(c *ui.Context, n *doc.Node) {
-	h.a.linkPreviewBlockFor(c, n, h.a.watch.act.PageID, h.a.redrawWatch)
+func (h watchHost) Card(n *doc.Node) {
+	h.a.linkPreviewBlockFor(n, h.a.watch.act.PageID, h.a.redrawWatch)
 }
 
-func (h watchHost) FactCard(c *ui.Context, n *doc.Node, width float32) {
-	h.a.factCard(c, doc.CardOf(n), width)
+func (h watchHost) FactCard(n *doc.Node, width float32) {
+	h.a.factCard(doc.CardOf(n), width)
 }
 
 // Map shows a map an agent changes by its words alone in the corner
 // window, which loads no map's tiles.
-func (h watchHost) Map(c *ui.Context, n *doc.Node, _ float32) {
-	pal := theme.Of(c)
-	ui.Column(c).FillWidth().Radius(10).Border(1, pal.Divider).Background(pal.Surface).Children(func() {
-		h.a.mapCaption(c, doc.MapOf(n))
+func (h watchHost) Map(n *doc.Node, _ float32) {
+	ui.Column().Style(
+		s.Width(s.Fill), s.Radius(10), s.BorderWidth(1),
+		s.BorderColor(theme.C.Divider), s.Background(theme.C.Surface),
+	).Children(func() {
+		h.a.mapCaption(doc.MapOf(n))
 	})
 }
 
-func (h watchHost) File(c *ui.Context, n *doc.Node, _ float32) {
-	blockCard(c, n, "file", cmp.Or(n.Str("name"), locales.HostSlashFile()), "")
+func (h watchHost) File(n *doc.Node, _ float32) {
+	blockCard(n, "file", cmp.Or(n.Str("name"), locales.HostSlashFile()), "")
 }
 
-func (h watchHost) Recording(c *ui.Context, n *doc.Node) {
-	blockCard(c, n, "mic", cmp.Or(n.Str("title"), locales.CommonRecording()), "")
+func (h watchHost) Recording(n *doc.Node) {
+	blockCard(n, "mic", cmp.Or(n.Str("title"), locales.CommonRecording()), "")
 }
 
 func (watchHost) CommentCount(string) int                    { return 0 }
 func (watchHost) OpenComments(string)                        {}
-func (watchHost) CommentPreview(*ui.Context, string)         {}
+func (watchHost) CommentPreview(string)                      {}
 func (watchHost) SlashItems(string) []editor.MenuItem        { return nil }
 func (watchHost) MentionItems(string) []editor.MenuItem      { return nil }
 func (watchHost) Pick(editor.Trigger, editor.MenuItem)       {}
@@ -643,7 +796,7 @@ func (watchHost) Comment(string, string)                     {}
 func (watchHost) AskAgent(string, string)                    {}
 func (watchHost) EditBlock(string)                           {}
 func (watchHost) VideoMenu(*ui.Menu, *doc.Node)              {}
-func (watchHost) FileMenu(*ui.Context, *ui.Menu, *doc.Node)  {}
+func (watchHost) FileMenu(*ui.Menu, *doc.Node)               {}
 func (watchHost) FollowVideoLink(string, func(video string)) {}
 func (h watchHost) BlockLink(blockID string) string {
 	return doc.BlockLink(h.a.watch.act.PageID, blockID)
@@ -657,15 +810,17 @@ func (h watchHost) OpenBlock(pageID, blockID string, at int) {
 
 // blockCard is a block the corner window names rather than shows: its kind
 // or title, and the first line of what it holds.
-func blockCard(c *ui.Context, n *doc.Node, icon, name, detail string) {
-	pal := theme.Of(c)
+func blockCard(n *doc.Node, icon, name, detail string) {
 	detail, _, _ = strings.Cut(strings.TrimSpace(detail), "\n")
-	ui.Row(c.Key("card:"+n.ID)).FillWidth().Padding(10, 12).Gap(10).Radius(8).Border(1, pal.Divider).Background(pal.Ground).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, theme.Icon(icon)).FontSize(15).TextColor(pal.TextMuted)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine()
+	ui.Row().Key("card:"+n.ID).Style(
+		s.Width(s.Fill), s.Padding(10, 12), s.Gap(10), s.Radius(8),
+		s.BorderWidth(1), s.BorderColor(theme.C.Divider), s.Background(theme.C.Ground), s.Align(s.Center),
+	).Children(func() {
+		ui.Icon(theme.Icon(icon)).Style(s.FontSize(15), s.TextColor(theme.C.TextMuted))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(name).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(theme.C.Text), s.SingleLine(true))
 			if detail != "" {
-				ui.Text(c, detail).FontSize(12).TextColor(pal.TextMuted).SingleLine()
+				ui.Text(detail).Style(s.FontSize(12), s.TextColor(theme.C.TextMuted), s.SingleLine(true))
 			}
 		})
 	})

@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents/endpoint"
@@ -68,6 +69,9 @@ func (a *App) startRecording(pageID, provider string) {
 		if ed != nil {
 			ed.InsertBlocks(n)
 			a.savePage()
+			if a.revSig != nil {
+				a.touch()
+			}
 			return
 		}
 		err := a.pageCore().EditPage(pageID, func(c *doc.Content) bool {
@@ -80,40 +84,92 @@ func (a *App) startRecording(pageID, provider string) {
 	if err != nil {
 		a.toast(err.Error())
 	}
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
-func (a *App) recordingPill(c *ui.Context) {
-	pal := theme.Of(c)
+func (a *App) recordingPill() {
+	a.ensureMounted()
+	c := ui.Current()
 	st := &a.rec.State
-	ui.Row(c.Key("rec-pill")).Height(28).Padding(0, 4, 0, 10).Gap(8).Radius(999).Background(pal.DangerBg).
-		Border(1, pal.DangerBorder).AlignItems(ui.Center).Children(func() {
-		dot := ui.Box(c).Size(8, 8).Radius(4).Background(pal.Danger)
-		if !st.Paused {
-			dot.Opacity(0.4 + 0.6*dot.Loop("pulse", 1200*time.Millisecond, ui.Bounce(ui.EaseInOut)))
-		}
-		label := recording.FormatDuration(a.rec.Elapsed())
-		if st.Starting {
-			label = locales.RecStarting()
-		}
-		ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(pal.DangerText).FontFeatures("tnum")
-		c.After(500 * time.Millisecond)
-		pause := ui.ButtonBase(c.Key("pause")).Size(22, 22).Center().Radius(999).Label(locales.CommonPause()).TextColor(pal.DangerText).
-			Disabled(st.Starting)
-		pause.Children(func() {
-			icon := "pause"
-			if st.Paused {
-				icon = "play"
-			}
-			ui.Icon(c, theme.Icon(icon)).FontSize(12)
+
+	tick := ui.NewSignal(0)
+	ui.Show(func() bool {
+		a.track()
+		return !st.Paused && !st.Starting
+	}, func() {
+		every(c, 500*time.Millisecond, func() {
+			tick.Set(tick.Peek() + 1)
 		})
-		if pause.Clicked() {
+	})
+
+	ui.Row().Key("rec-pill").Style(
+		style.Height(28), style.Padding(0, 4, 0, 10), style.Gap(8), style.Radius(999),
+		style.Background(theme.C.DangerBg), style.BorderWidth(1), style.BorderColor(theme.C.DangerBorder),
+		style.Align(style.Center),
+	).Children(func() {
+		ui.Show(func() bool {
+			a.track()
+			return !st.Paused
+		}, func() {
+			pulse := ui.Loop(1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
+			ui.Box().Style(
+				style.Width(8), style.Height(8), style.Radius(4),
+				style.Background(theme.C.Danger),
+				style.Opacity(func() float32 { return 0.4 + 0.6*pulse.Get() }),
+			)
+		}, func() {
+			ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(theme.C.Danger))
+		})
+
+		ui.Text(func() string {
+			a.track()
+			tick.Get()
+			if st.Starting {
+				return locales.RecStarting()
+			}
+			return recording.FormatDuration(a.rec.Elapsed())
+		}).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(theme.C.DangerText), style.FontFeatures("tnum"))
+
+		pause := ui.ButtonBase().Key("pause").Style(
+			style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(999), style.TextColor(theme.C.DangerText),
+		).Label(func() string {
+			a.track()
+			if st.Paused {
+				return locales.RecPlay()
+			}
+			return locales.CommonPause()
+		}).Disabled(func() bool {
+			a.track()
+			return st.Starting
+		})
+		pause.Children(func() {
+			ui.Icon(func() *ui.SVG {
+				a.track()
+				if st.Paused {
+					return theme.Icon("play")
+				}
+				return theme.Icon("pause")
+			}).Style(style.FontSize(12))
+		})
+		pause.OnClick(func() {
 			a.rec.TogglePause()
-		}
-		stop := ui.ButtonBase(c.Key("stop")).Size(22, 22).Center().Radius(999).Background(pal.Danger).Label(locales.RecStop()).Tooltip(locales.RecStop())
-		stop.Children(func() { ui.Box(c).Size(8, 8).Radius(2).Background(pal.OnAccent) })
-		if stop.Clicked() {
+			a.touch()
+		})
+
+		stop := ui.ButtonBase().Key("stop").Style(
+			style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(999), style.Background(theme.C.Danger),
+		).Label(locales.RecStop()).Tooltip(locales.RecStop())
+		stop.Children(func() {
+			ui.Box().Style(style.Width(8), style.Height(8), style.Radius(2), style.Background(theme.C.OnAccent))
+		})
+		stop.OnClick(func() {
 			a.rec.Stop()
-		}
+			a.touch()
+		})
 	})
 }
 
@@ -142,13 +198,21 @@ func (a *App) dropGonePlayers() {
 			}
 		})
 	}
+	changed := false
 	for id, pl := range a.players {
 		if !shown[id] {
 			if pl.p != nil {
 				pl.p.Close()
 			}
 			delete(a.players, id)
+			if a.now.rec == id {
+				a.now = nowPlaying{}
+			}
+			changed = true
 		}
+	}
+	if changed && a.revSig != nil {
+		a.touch()
 	}
 }
 
@@ -162,7 +226,7 @@ func (a *App) dropPlayers() {
 }
 
 func (a *App) play(rec store.Recording) {
-	if rec.Status == "recording" || a.rec.Active() && a.rec.State.ID == rec.ID {
+	if rec.Status == "recording" || a.rec != nil && a.rec.Active() && a.rec.State.ID == rec.ID {
 		return
 	}
 	pl := a.players[rec.ID]
@@ -183,12 +247,18 @@ func (a *App) play(rec store.Recording) {
 			a.playAlone("", rec.ID)
 			pl.p.Play()
 		}
+		if a.revSig != nil {
+			a.touch()
+		}
 		return
 	}
 	if pl.loading {
 		return
 	}
 	pl.loading = true
+	if a.revSig != nil {
+		a.touch()
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), recording.DownloadWait(recording.AudioSize(rec.DurationMs)))
 		defer cancel()
@@ -306,183 +376,411 @@ func (a *App) recordingView(id string) recView {
 	return recView{}
 }
 
-func (a *App) recordingBlock(c *ui.Context, n *doc.Node) {
-	pal := theme.Of(c)
-	id := n.Str("recording_id")
-	v := a.recordingView(id)
-	rec, err := v.rec, v.err
-	live := a.rec.Active() && a.rec.State.ID == id
-	ro := a.page == nil || a.page.editor.ReadOnly || !a.canEdit(a.page.id)
-	ui.Column(c.Key("rec:"+n.ID)).Padding(14, 16).Gap(12).Radius(10).Border(1, pal.Divider).Background(pal.Surface).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(30, 30).Radius(999).Center().Background(map[bool]ui.Color{true: pal.DangerBg, false: pal.AccentSoft}[live]).Children(func() {
-				ui.Icon(c, theme.Icon("audio-lines")).FontSize(15).TextColor(map[bool]ui.Color{true: pal.Danger, false: pal.AccentText}[live])
+type recNoticeState struct {
+	id, err, status string
+	ro              bool
+}
+
+type recTranscriptState struct {
+	blockID, recID string
+	gen, nLines    int
+	durMs          int
+	open           bool
+	current        int
+}
+
+func (a *App) recordingBlock(n *doc.Node) {
+	a.ensureMounted()
+	if n == nil {
+		return
+	}
+	c := ui.Current()
+	blockID := n.ID
+	ui.OnCleanup(func() {
+		if a.page != nil && !a.page.editor.HasBlock(blockID) {
+			a.dropGonePlayers()
+		}
+	})
+
+	recIDOf := func() string {
+		cur := a.liveNode(n)
+		if cur == nil {
+			return ""
+		}
+		return cur.Str("recording_id")
+	}
+	isLive := func() bool {
+		id := recIDOf()
+		return a.rec != nil && a.rec.Active() && a.rec.State.ID == id
+	}
+	isReadOnly := func() bool {
+		return a.page == nil || a.page.editor.ReadOnly || !a.canEdit(a.page.id)
+	}
+
+	tick := ui.NewSignal(0)
+	ui.Show(func() bool {
+		a.track()
+		tick.Get()
+		pl := a.players[recIDOf()]
+		return pl != nil && pl.p != nil && pl.p.Playing()
+	}, func() {
+		every(c, lineTick, func() {
+			tick.Set(tick.Peek() + 1)
+		})
+	})
+
+	ui.Column().Key("rec:"+n.ID).Style(
+		style.Padding(14, 16), style.Gap(12), style.Radius(10),
+		style.BorderWidth(1), style.BorderColor(theme.C.Divider), style.Background(theme.C.Surface),
+	).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(
+				style.Width(30), style.Height(30), style.Radius(999),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Background(func() style.Color {
+					a.track()
+					if isLive() {
+						return theme.Of().DangerBg
+					}
+					return theme.Of().AccentSoft
+				}),
+			).Children(func() {
+				ui.Icon(theme.Icon("audio-lines")).Style(
+					style.FontSize(15),
+					style.TextColor(func() style.Color {
+						a.track()
+						if isLive() {
+							return theme.Of().Danger
+						}
+						return theme.Of().AccentText
+					}),
+				)
 			})
-			ui.Column(c).Grow(1).Children(func() {
-				ui.Text(c, a.recordingTitle(n, rec, err == nil)).FontSize(14).FontWeight(600).TextColor(pal.Text)
-				var status string
-				switch {
-				case err != nil:
-					status = locales.RecNotFound()
-				case live:
-					status = a.rec.State.Engine
-				case a.rec.Finishing[id]:
-					status = locales.RecAddingTimestamps()
-				case a.rec.Transcribing[id]:
-					status = locales.RecTranscribing()
-				default:
-					status = recording.Status(rec)
-				}
-				ui.Text(c, status).FontSize(12).TextColor(pal.TextMuted)
+			ui.Column().Style(style.Grow(1)).Children(func() {
+				ui.Text(func() string {
+					a.track()
+					cur := a.liveNode(n)
+					v := a.recordingView(cur.Str("recording_id"))
+					return a.recordingTitle(cur, v.rec, v.err == nil)
+				}).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(theme.C.Text))
+				ui.Text(func() string {
+					a.track()
+					id := recIDOf()
+					v := a.recordingView(id)
+					switch {
+					case v.err != nil:
+						return locales.RecNotFound()
+					case isLive():
+						return a.rec.State.Engine
+					case a.rec != nil && a.rec.Finishing[id]:
+						return locales.RecAddingTimestamps()
+					case a.rec != nil && a.rec.Transcribing[id]:
+						return locales.RecTranscribing()
+					default:
+						return recording.Status(v.rec)
+					}
+				}).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted))
 			})
-			if err == nil && !live && rec.Status != "recording" {
-				pl := a.players[id]
-				icon, label := "play", locales.RecPlay()
-				if pl != nil && pl.p != nil && pl.p.Playing() {
-					icon, label = "pause", locales.CommonPause()
-					c.After(250 * time.Millisecond)
-				}
+			ui.Show(func() bool {
+				a.track()
+				id := recIDOf()
+				v := a.recordingView(id)
+				return v.err == nil && !isLive() && v.rec.Status != "recording"
+			}, func() {
 				var more ui.Element
-				tools(c, func() {
-					b := iconButton(c, "play", icon, label)
-					if pl != nil && pl.loading {
-						b.Disabled(true)
+				tools(func() {
+					playLabel := func() string {
+						a.track()
+						tick.Get()
+						if pl := a.players[recIDOf()]; pl != nil && pl.p != nil && pl.p.Playing() {
+							return locales.CommonPause()
+						}
+						return locales.RecPlay()
 					}
-					if b.Clicked() {
-						a.play(rec)
-					}
-					more = iconButton(c, "more", "ellipsis", locales.RecActions())
+					b := ui.Button("").Key("play").Label(playLabel).Tooltip(playLabel).Style(style.Padding(6)).
+						Disabled(func() bool {
+							a.track()
+							pl := a.players[recIDOf()]
+							return pl != nil && pl.loading
+						})
+					b.Children(func() {
+						ui.Icon(func() *ui.SVG {
+							a.track()
+							tick.Get()
+							if pl := a.players[recIDOf()]; pl != nil && pl.p != nil && pl.p.Playing() {
+								return theme.Icon("pause")
+							}
+							return theme.Icon("play")
+						}).Style(style.FontSize(16))
+					})
+					b.OnClick(func() {
+						v := a.recordingView(recIDOf())
+						if v.err == nil {
+							a.play(v.rec)
+						}
+					})
+					more = iconButton("more", "ellipsis", locales.RecActions())
 				})
-				more.PopoverMenuButton(func(m *ui.Menu) {
-					if m.Item(locales.RecRename()).Disabled(ro).Chosen() {
-						a.dialogs.openRenameRecording(n.ID, a.recordingTitle(n, rec, true))
-					}
-					if m.Item(locales.RecCopyTranscript()).Disabled(len(rec.Transcript) == 0).Chosen() {
+				more.Menu(func(m *ui.Menu) {
+					cur := a.liveNode(n)
+					id := cur.Str("recording_id")
+					v := a.recordingView(id)
+					rec := v.rec
+					ro := isReadOnly()
+					name := a.recordingTitle(cur, rec, true)
+
+					m.Item(locales.RecRename()).Disabled(ro).OnClick(func() {
+						a.dialogs.openRenameRecording(cur.ID, name)
+						a.touch()
+					})
+					m.Item(locales.RecCopyTranscript()).Disabled(len(rec.Transcript) == 0).OnClick(func() {
 						c.WriteClipboard(recording.TranscriptText(rec))
 						c.Toast(locales.CommonCopied())
-					}
-					if m.Item(locales.RecInsertTranscript()).Disabled(len(rec.Transcript) == 0 || ro).Chosen() {
-						a.insertTranscript(n.ID, rec)
-					}
-					name := a.recordingTitle(n, rec, true)
-					if m.Item(locales.RecExportAudio()).Disabled(rec.LocalPath == "" && rec.AudioPath == "").Chosen() {
+					})
+					m.Item(locales.RecInsertTranscript()).Disabled(len(rec.Transcript) == 0 || ro).OnClick(func() {
+						a.insertTranscript(cur.ID, rec)
+					})
+					m.Item(locales.RecExportAudio()).Disabled(rec.LocalPath == "" && rec.AudioPath == "").OnClick(func() {
 						a.exportRecordingAudio(rec, name)
-					}
+					})
 					m.Submenu(locales.RecExportTranscript(), func(m *ui.Menu) {
 						for _, f := range []struct{ format, label string }{
 							{recording.TranscriptTxt, locales.RecExportText()},
 							{recording.TranscriptSrt, locales.RecExportSrt()},
 							{recording.TranscriptVtt, locales.RecExportVtt()},
 						} {
-							if m.Item(f.label).Chosen() {
+							m.Item(f.label).OnClick(func() {
 								a.exportTranscript(rec, name, f.format)
-							}
+							})
 						}
 					}).Disabled(len(rec.Transcript) == 0)
-					if m.Item(locales.RecSummarize()).Disabled(len(rec.Transcript) == 0 || !a.hub.Available() || ro).Chosen() {
+					m.Item(locales.RecSummarize()).Disabled(len(rec.Transcript) == 0 || a.hub == nil || !a.hub.Available() || ro).OnClick(func() {
 						a.openPageAgent()
-						a.hub.Chat(a.page.id, locales.RecSummarizePrompt(a.recordingTitle(n, rec, true)), []string{n.ID})
-					}
-					if m.Item(locales.CardFollowAlong()).Checked(a.followOn()).Disabled(len(rec.Transcript) == 0).Chosen() {
+						a.hub.Chat(a.page.id, locales.RecSummarizePrompt(name), []string{cur.ID})
+						a.touch()
+					})
+					m.Item(locales.CardFollowAlong()).Checked(a.followOn()).Disabled(len(rec.Transcript) == 0).OnClick(func() {
 						a.setFollow(!a.followOn())
-					}
-					label := locales.RecTranscribeAgain()
+					})
+					transcribeLabel := locales.RecTranscribeAgain()
 					if len(rec.Transcript) == 0 {
-						label = locales.RecTranscribe()
+						transcribeLabel = locales.RecTranscribe()
 					}
-					a.transcribeItem(m, a.openPageID(), label, ro || a.rec.Transcribing[id], func(provider string) {
+					busy := a.rec != nil && a.rec.Transcribing[id]
+					a.transcribeItem(m, a.openPageID(), transcribeLabel, ro || busy, func(provider string) {
 						if err := a.rec.Retranscribe(id, a.sttFor(a.openPageID(), provider), a.online && !a.settings.WorkOffline); err != nil {
 							a.toast(err.Error())
 						}
+						a.touch()
 					})
 					m.Separator()
-					if m.Item(locales.CommonDelete()).Danger().Disabled(ro).Chosen() {
-						a.page.editor.Edit(func(content *doc.Content) { content.Remove(n.ID) })
-					}
-				}, endMenu)
-			}
-		})
-		if live {
-			a.levelMeter(c, a.rec.State.Levels)
-			if t := a.rec.State.LiveText; t != "" {
-				ui.Column(c.Key("live")).MaxHeight(2 * liveLine).Reverse().Clip().Children(func() {
-					ui.Text(c, t).FontSize(13.5).FixedLineHeight(liveLine).Shrink(0).TextColor(pal.TextSecondary).Font(theme.PageFamily(t))
-				})
-			}
-			return
-		}
-		if err != nil {
-			return
-		}
-		if pl := a.players[id]; pl != nil && pl.p != nil {
-			a.scrubber(c, pl)
-		}
-		if rec.Error != "" {
-			kind := "warn"
-			if rec.Status == "failed" {
-				kind = "danger"
-			}
-			var dismiss func()
-			if !ro {
-				dismiss = func() {
-					if err := a.rec.DismissError(id); err != nil {
-						a.toast(err.Error())
-					}
-				}
-			}
-			closableNotice(c, kind, "circle-alert", rec.Error, nil, dismiss)
-		}
-		if len(rec.Transcript) > 0 {
-			lines := v.lines
-			long := doc.FoldsTranscript(len(lines))
-			open := a.recOpen[n.ID]
-			current := -1
-			sec, _, heard := a.playhead(c, n.ID)
-			if heard {
-				for i, s := range lines {
-					if float64(s.StartMs)/1000 > sec {
-						break
-					}
-					current = i
-				}
-			}
-			col := timeColumn(c, []string{recording.FormatDuration(time.Duration(rec.DurationMs) * time.Millisecond)}, 12)
-			ui.Column(c).Gap(8).Children(func() {
-				line := func(i int) ui.Element {
-					s := lines[i]
-					at := time.Duration(s.StartMs) * time.Millisecond
-					return timedRow(c, i, recording.FormatDuration(at), col, 12, func() bool {
-						if s.Speaker != "" {
-							ui.Text(c, locales.RecSpeaker(s.Speaker)).FontSize(11.5).FontWeight(600).TextColor(pal.TextMuted)
+					m.Item(locales.CommonDelete()).Danger().Disabled(ro).OnClick(func() {
+						if a.page != nil {
+							a.page.editor.Edit(func(content *doc.Content) { content.Remove(cur.ID) })
+							a.touch()
 						}
-						ui.Text(c, s.Text).FontSize(14).Font(theme.PageFamily(s.Text)).TextColor(pal.Text)
-						return false
-					}, func() { a.seek(rec, at) })
-				}
-				if long && !open {
-					a.rollingLines(c, n.ID, current, len(lines), func(i int) ui.Element {
-						row := line(i)
-						if i == current {
-							lightLine(c, row)
-						}
-						return row
 					})
-				} else {
-					for i := range lines {
-						row := line(i)
-						if i == current {
-							a.markLine(c, row, n.ID, i)
+				})
+			})
+		})
+
+		ui.Show(func() bool {
+			a.track()
+			return isLive()
+		}, func() {
+			a.levelMeterFunc(func() []float64 {
+				if a.rec == nil {
+					return nil
+				}
+				return a.rec.State.Levels
+			})
+			ui.Show(func() bool {
+				a.track()
+				return a.rec != nil && a.rec.State.LiveText != ""
+			}, func() {
+				ui.Column().Key("live").Style(style.MaxHeight(2*liveLine), style.Reverse(true), style.Overflow(style.Clip)).Children(func() {
+					ui.Text(func() string {
+						a.track()
+						if a.rec == nil {
+							return ""
+						}
+						return a.rec.State.LiveText
+					}).Style(
+						style.FontSize(13.5), style.FixedLineHeight(liveLine), style.NoShrink(true),
+						style.TextColor(theme.C.TextSecondary),
+						style.Font(func() string {
+							a.track()
+							theme.FontsChosen()
+							if a.rec == nil {
+								return theme.PageFamily("")
+							}
+							return theme.PageFamily(a.rec.State.LiveText)
+						}),
+					)
+				})
+			})
+		}, func() {
+			ui.Show(func() bool {
+				a.track()
+				return a.recordingView(recIDOf()).err == nil
+			}, func() {
+				ui.Show(func() bool {
+					a.track()
+					pl := a.players[recIDOf()]
+					return pl != nil && pl.p != nil
+				}, func() {
+					a.playerBarFunc(
+						func() time.Duration {
+							a.track()
+							tick.Get()
+							if pl := a.players[recIDOf()]; pl != nil && pl.p != nil {
+								return pl.p.Position()
+							}
+							return 0
+						},
+						func() time.Duration {
+							a.track()
+							tick.Get()
+							if pl := a.players[recIDOf()]; pl != nil && pl.p != nil {
+								return pl.p.Duration()
+							}
+							return 0
+						},
+						func(t time.Duration) {
+							if pl := a.players[recIDOf()]; pl != nil && pl.p != nil {
+								pl.p.Seek(t)
+								a.watchSystemAudio()
+								a.touch()
+							}
+						},
+					)
+				})
+
+				ui.DynamicOn(func() recNoticeState {
+					a.track()
+					id := recIDOf()
+					v := a.recordingView(id)
+					if v.err != nil || v.rec.Error == "" {
+						return recNoticeState{}
+					}
+					return recNoticeState{
+						id:     id,
+						err:    v.rec.Error,
+						status: v.rec.Status,
+						ro:     isReadOnly(),
+					}
+				}, func(st recNoticeState) {
+					if st.err == "" {
+						return
+					}
+					kind := "warn"
+					if st.status == "failed" {
+						kind = "danger"
+					}
+					var dismiss func()
+					if !st.ro {
+						dismiss = func() {
+							if err := a.rec.DismissError(st.id); err != nil {
+								a.toast(err.Error())
+								return
+							}
+							if cached, ok := a.recs[st.id]; ok {
+								cached.rec.Error = ""
+								a.recs[st.id] = cached
+							}
+							a.touch()
 						}
 					}
-				}
-				if long && foldButton(c, len(lines), open, col) {
-					if a.recOpen == nil {
-						a.recOpen = map[string]bool{}
+					closableNotice(kind, "circle-alert", st.err, nil, dismiss)
+				})
+
+				ui.DynamicOn(func() recTranscriptState {
+					a.track()
+					tick.Get()
+					cur := a.liveNode(n)
+					id := cur.Str("recording_id")
+					v := a.recordingView(id)
+					if v.err != nil || len(v.rec.Transcript) == 0 {
+						return recTranscriptState{}
 					}
-					a.recOpen[n.ID] = !open
-				}
+					current := -1
+					if sec, _, heard := a.playhead(cur.ID); heard {
+						for i, s := range v.lines {
+							if float64(s.StartMs)/1000 > sec {
+								break
+							}
+							current = i
+						}
+					}
+					return recTranscriptState{
+						blockID: cur.ID,
+						recID:   id,
+						gen:     v.gen,
+						nLines:  len(v.lines),
+						durMs:   v.rec.DurationMs,
+						open:    a.recOpen[cur.ID],
+						current: current,
+					}
+				}, func(st recTranscriptState) {
+					if st.nLines == 0 {
+						return
+					}
+					v := a.recordingView(st.recID)
+					rec := v.rec
+					lines := v.lines
+					if len(lines) == 0 {
+						return
+					}
+					long := doc.FoldsTranscript(len(lines))
+					col := timeColumn([]string{recording.FormatDuration(time.Duration(rec.DurationMs) * time.Millisecond)}, 12)
+					ui.Column().Style(style.Gap(8)).Children(func() {
+						line := func(i int) ui.Element {
+							s := lines[i]
+							at := time.Duration(s.StartMs) * time.Millisecond
+							return timedRow(i, recording.FormatDuration(at), col, 12, func() bool {
+								if s.Speaker != "" {
+									ui.Text(locales.RecSpeaker(s.Speaker)).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(theme.C.TextMuted))
+								}
+								ui.Text(s.Text).Style(
+									style.FontSize(14),
+									style.Font(func() string {
+										theme.FontsChosen()
+										return theme.PageFamily(s.Text)
+									}),
+									style.TextColor(theme.C.Text),
+								)
+								return false
+							}, func() { a.seek(rec, at) })
+						}
+						if long && !st.open {
+							a.rollingLines(st.blockID, st.current, len(lines), func(i int) ui.Element {
+								row := line(i)
+								if i == st.current {
+									lightLine(row)
+								}
+								return row
+							})
+						} else {
+							for i := range lines {
+								row := line(i)
+								if i == st.current {
+									a.markLine(row, st.blockID, i)
+								}
+							}
+						}
+						if long {
+							foldButton(len(lines), st.open, col).OnClick(func() {
+								if a.recOpen == nil {
+									a.recOpen = map[string]bool{}
+								}
+								a.recOpen[st.blockID] = !st.open
+								a.touch()
+							})
+						}
+					})
+				})
 			})
-		}
+		})
 	})
 }
 
@@ -490,43 +788,48 @@ const liveLine = 20
 
 func (d *dialogs) openRenameRecording(id, title string) {
 	d.recOpen, d.recBlock, d.recName, d.recSelect = true, id, title, true
+	d.touch()
 }
 
-func (a *App) recordingDialog(c *ui.Context) {
+func (a *App) recordingDialog() {
+	a.ensureMounted()
 	d := &a.dialogs
-	dialog(c, &d.recOpen, 380, func() {
-		dialogHeader(c, locales.RecRenameTitle(), "", &d.recOpen)
-		ui.Column(c).Padding(0, 20, 20).Gap(14).Children(func() {
-			in := field(c, "name", &d.recName, locales.RecName()).AutoFocus()
-			if d.recSelect && in.Focused() {
-				d.recSelect = false
-				in.SetTextSelection(0, utf8.RuneCountInString(d.recName))
-			}
+	dialog(&d.recOpen, 380, func() {
+		dialogHeader(locales.RecRenameTitle(), "", &d.recOpen)
+		ui.Column().Style(style.Padding(0, 20, 20), style.Gap(14)).Children(func() {
+			in := field("name", &d.recName, locales.RecName())
+			in.AutoFocus()
+			in.OnFocus(func(focused bool) {
+				if focused && d.recSelect {
+					d.recSelect = false
+					in.SetTextSelection(0, utf8.RuneCountInString(d.recName))
+				}
+			})
 			save := func() {
 				d.recOpen = false
-				if a.page == nil || a.page.editor.ReadOnly {
-					return
+				if a.page != nil && !a.page.editor.ReadOnly {
+					n := a.page.editor.Content.Find(d.recBlock)
+					if n != nil && n.Type == "recording" {
+						name := strings.TrimSpace(d.recName)
+						if name != "" && name != n.Str("title") {
+							id := n.ID
+							a.page.editor.Edit(func(content *doc.Content) { content.Find(id).Set("title", name) })
+						}
+					}
 				}
-				n := a.page.editor.Content.Find(d.recBlock)
-				if n == nil || n.Type != "recording" {
-					return
-				}
-				name := strings.TrimSpace(d.recName)
-				if name != "" && name != n.Str("title") {
-					id := n.ID
-					a.page.editor.Edit(func(content *doc.Content) { content.Find(id).Set("title", name) })
-				}
+				a.touch()
 			}
-			if in.Submitted() {
+			in.OnSubmit(func() {
 				save()
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
+			})
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				button("cancel", "", locales.CommonCancel()).OnClick(func() {
 					d.recOpen = false
-				}
-				if primary(c, "save", "", locales.CommonRename()).Clicked() {
+					a.touch()
+				})
+				primary("save", "", locales.CommonRename()).OnClick(func() {
 					save()
-				}
+				})
 			})
 		})
 	})
@@ -554,53 +857,81 @@ func (a *App) seek(rec store.Recording, t time.Duration) {
 		a.playAlone("", rec.ID)
 		pl.p.Play()
 	}
-}
-
-func (a *App) scrubber(c *ui.Context, pl *player) {
-	a.playerBar(c, pl.p.Position(), pl.p.Duration(), func(t time.Duration) {
-		pl.p.Seek(t)
-		a.watchSystemAudio()
-	})
-}
-
-func (a *App) scrubBar(c *ui.Context, pos, dur time.Duration, seek func(time.Duration)) {
-	pal := theme.Of(c)
-	frac := 0.0
-	if dur > 0 {
-		frac = float64(pos) / float64(dur)
+	if a.revSig != nil {
+		a.touch()
 	}
-	ui.Row(c.Key("scrub")).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, recording.FormatDuration(pos)).FontSize(12).TextColor(pal.TextMuted).FontFeatures("tnum")
-		v := frac
-		if ui.SliderBase(c.Key("bar"), &v, 0, 1).Grow(1).Height(14).Draw(func(p *ui.Painter, r ui.Rect) {
+}
+
+func (a *App) scrubBarFunc(pos, dur func() time.Duration, seek func(time.Duration)) {
+	a.ensureMounted()
+	ui.Row().Key("scrub").Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+		ui.Text(func() string {
+			return recording.FormatDuration(pos())
+		}).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted), style.FontFeatures("tnum"))
+
+		v := ui.NewSignal(0.0)
+		ui.Watch(func() float64 {
+			a.track()
+			p, d := pos(), dur()
+			if d <= 0 {
+				return 0
+			}
+			return max(0, min(1, float64(p)/float64(d)))
+		}, func(frac, _ float64) {
+			v.Set(frac)
+		})
+
+		bar := ui.SliderBase(v, 0, 1).Key("bar").Label(locales.RecPlay()).Style(style.Grow(1), style.Height(14))
+		bar.Draw(func(p *ui.Painter, r ui.Rect) {
+			pal := theme.Peek()
+			val := float32(v.Peek())
 			y := r.Y + r.H/2 - 2
 			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 4}, pal.Divider, 2)
-			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * float32(v), H: 4}, pal.Accent, 2)
-			p.Fill(ui.Rect{X: r.X + r.W*float32(v) - 6, Y: r.Y + r.H/2 - 6, W: 12, H: 12}, pal.Accent, 6)
-		}).Changed() {
-			seek(time.Duration(v * float64(dur)))
-		}
-		ui.Text(c, recording.FormatDuration(dur)).FontSize(12).TextColor(pal.TextMuted).FontFeatures("tnum")
+			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * val, H: 4}, pal.Accent, 2)
+			p.Fill(ui.Rect{X: r.X + r.W*val - 6, Y: r.Y + r.H/2 - 6, W: 12, H: 12}, pal.Accent, 6)
+		})
+		ui.Effect(func() {
+			v.Get()
+			theme.Of()
+			bar.Repaint()
+		})
+		bar.OnChange(func() {
+			d := ui.Untrack(dur)
+			seek(time.Duration(v.Peek() * float64(d)))
+		})
+
+		ui.Text(func() string {
+			return recording.FormatDuration(dur())
+		}).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted), style.FontFeatures("tnum"))
 	})
 }
 
-func (a *App) levelMeter(c *ui.Context, levels []float64) {
-	pal := theme.Of(c)
-	ui.Box(c.Key("meter")).Height(36).FillWidth().Draw(func(p *ui.Painter, r ui.Rect) {
+func (a *App) levelMeterFunc(levelsFn func() []float64) {
+	a.ensureMounted()
+	box := ui.Box().Key("meter").Style(style.Height(36), style.Width(style.Fill))
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		pal := theme.Peek()
+		levels := levelsFn()
 		const bar, step = 2.5, 4.5
 		n := int(r.W / step)
 		for i := 0; i < n; i++ {
 			v := 0.0
-			if j := len(levels) - n + i; j >= 0 {
+			j := len(levels) - n + i
+			if j >= 0 {
 				v = levels[j]
 			}
 			h := max(float32(v)*r.H, 2.5)
 			color := pal.Danger.Alpha(0.8)
-			if j := len(levels) - n + i; j < 0 {
+			if j < 0 {
 				color = pal.Divider
 			}
 			p.Fill(ui.Rect{X: r.X + float32(i)*step, Y: r.Y + (r.H-h)/2, W: bar, H: h}, color, bar/2)
 		}
+	})
+	ui.Effect(func() {
+		a.track()
+		theme.Of()
+		box.Repaint()
 	})
 }
 
@@ -611,6 +942,9 @@ func (a *App) insertTranscript(blockID string, rec store.Recording) {
 	}
 	nodes := recording.TranscriptBlocks(rec)
 	ed.Edit(func(c *doc.Content) { _ = c.Insert(doc.Position{After: blockID}, nodes...) })
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) findSpeech() {
@@ -646,10 +980,22 @@ type speechState struct {
 	open, adding        string
 	saving              bool
 	testing             bool
+	testSeq             uint64
+	testCancel          context.CancelFunc
 	testResult          string
 	testOK              bool
 	micTesting          bool
 	micText             string
+}
+
+func (s *speechState) cancelTest() {
+	s.testSeq++
+	if s.testCancel != nil {
+		s.testCancel()
+		s.testCancel = nil
+	}
+	s.testing = false
+	s.testResult = ""
 }
 
 func (s *speechState) keyAt(url string) {
@@ -690,249 +1036,391 @@ func (a *App) speechKeysRead(kept recording.KeptKey, soniox, moss bool) {
 	s.sonioxSaved, s.mossSaved = soniox, moss
 }
 
-func (a *App) speechSettings(c *ui.Context) {
+func (a *App) currentSpeechKeys() recording.Keys {
 	s := &a.speech
+	hasEngine := a.rec != nil && a.rec.Engine != nil
+	return recording.KeysOf(s.sonioxSaved, s.mossSaved, hasEngine)
+}
+
+func (a *App) speechProviderLists() (set, addable []recording.SpeechProvider) {
+	s := &a.speech
+	stt := a.settings.Stt
+	keys := a.currentSpeechKeys()
+	set, addable = recording.SpeechProviders(stt, keys)
+	adding := s.adding
+	if adding == "" && s.open != "" && !recording.SetUp(s.open, stt, keys) {
+		adding = s.open
+	}
+	if adding != "" && !recording.SetUp(adding, stt, keys) {
+		set = append(set, recording.SpeechProvider{ID: adding, Name: recording.ProviderName(adding)})
+		addable = slices.DeleteFunc(addable, func(p recording.SpeechProvider) bool { return p.ID == adding })
+	}
+	return set, addable
+}
+
+func (a *App) onSpeechChanged() {
+	s := &a.speech
+	keys := a.currentSpeechKeys()
+	if s.adding != "" && recording.SetUp(s.adding, a.settings.Stt, keys) {
+		s.adding = ""
+	}
+	recording.PreferSetUp(&a.settings.Stt, keys)
+	a.saveSettings()
+}
+
+type speechNoticeState struct {
+	res string
+	ok  bool
+}
+
+func (a *App) speechSettings() {
+	a.ensureMounted()
+	s := &a.speech
+	ui.OnCleanup(s.cancelTest)
 	stt := &a.settings.Stt
 	a.loadSpeechKeys()
-	changed := false
-	keys := recording.KeysOf(s.sonioxSaved, s.mossSaved, a.rec.Engine != nil)
-	set, addable := recording.SpeechProviders(*stt, keys)
-	if s.adding == "" && s.open != "" && !recording.SetUp(s.open, *stt, keys) {
-		s.adding = s.open
-	}
-	if s.adding != "" {
-		if recording.SetUp(s.adding, *stt, keys) {
-			s.adding = ""
-		} else {
-			set = append(set, recording.SpeechProvider{ID: s.adding, Name: recording.ProviderName(s.adding)})
-			addable = slices.DeleteFunc(addable, func(p recording.SpeechProvider) bool { return p.ID == s.adding })
-		}
-	}
-	headingWith(c, locales.RecSttTitle(), locales.RecSttSubtitle(), func() {
-		add := primary(c, "add", "plus", locales.SettingsAddProvider()).Disabled(len(addable) == 0)
+	s.keyAt(stt.BaseURL)
+
+	providersMemo := ui.NewMemoFunc(func() []recording.SpeechProvider {
+		a.track()
+		set, _ := a.speechProviderLists()
+		return set
+	}, slices.Equal)
+
+	headingWith(locales.RecSttTitle(), locales.RecSttSubtitle(), func() {
+		add := primary("add", "plus", locales.SettingsAddProvider()).Disabled(func() bool {
+			a.track()
+			_, addable := a.speechProviderLists()
+			return len(addable) == 0
+		})
 		add.Menu(func(m *ui.Menu) {
+			_, addable := a.speechProviderLists()
 			for _, p := range addable {
-				if m.Item(p.Name).Chosen() {
-					s.adding, s.open, s.testResult = p.ID, p.ID, ""
-				}
+				m.Item(p.Name).OnClick(func() {
+					s.cancelTest()
+					s.adding, s.open = p.ID, p.ID
+					a.touch()
+				})
 			}
 		})
 	})
-	pal := theme.Of(c)
-	card(c, "engine", func() {
-		if len(set) == 0 {
-			settingRow(c, "none", locales.RecSttNoProviders(), locales.RecSttNoProvidersDesc(), true, nil)
-		}
-		for i, p := range set {
-			open := s.open == p.ID
-			row := ui.ButtonBase(c.Key("sp:" + p.ID)).Justify(ui.Start).Label(p.Name)
-			if i > 0 {
-				row.BorderWidth(1, 0, 0, 0).BorderColor(pal.Divider)
-			}
-			if row.Hovered() {
-				row.Background(pal.Hover)
-			}
-			row.Children(func() {
-				icon := "chevron-right"
-				if open {
-					icon = "chevron-down"
+
+	card("engine", func() {
+		ui.Show(func() bool {
+			return len(providersMemo.Get()) == 0
+		}, func() {
+			settingRow("none", locales.RecSttNoProviders(), locales.RecSttNoProvidersDesc(), true, nil)
+		})
+
+		ui.For(providersMemo, func(p recording.SpeechProvider) string { return p.ID }, func(p recording.SpeechProvider) {
+			id := p.ID
+			nameFn := func() string {
+				for _, cur := range providersMemo.Get() {
+					if cur.ID == id {
+						return cur.Name
+					}
 				}
-				settingRow(c, "row", p.Name, p.Place, true, func() {
-					ui.Icon(c, theme.Icon(icon)).FontSize(14).TextColor(pal.TextMuted)
+				return p.Name
+			}
+			row := ui.ButtonBase().Key("sp:"+id).Style(
+				style.Justify(style.Start),
+				style.Dynamic(func() style.Attr {
+					pal := theme.Of()
+					st := style.Hover(style.Background(pal.Hover))
+					list := providersMemo.Get()
+					if len(list) > 0 && list[0].ID != id {
+						st = style.Of(st, style.BorderWidth(1, 0, 0, 0), style.BorderColor(pal.Divider))
+					}
+					return st
+				}),
+			).Label(nameFn)
+			row.Children(func() {
+				settingRow("row", nameFn, func() string {
+					for _, cur := range providersMemo.Get() {
+						if cur.ID == id {
+							return cur.Place
+						}
+					}
+					return p.Place
+				}, true, func() {
+					ui.Icon(func() *ui.SVG {
+						a.track()
+						if s.open == id {
+							return theme.Icon("chevron-down")
+						}
+						return theme.Icon("chevron-right")
+					}).Style(style.FontSize(14), style.TextColor(theme.C.TextMuted))
 				})
 			})
-			if row.Clicked() {
-				s.testResult = ""
-				if open {
+			row.OnClick(func() {
+				s.cancelTest()
+				if s.open == id {
 					s.open = ""
 				} else {
-					s.open = p.ID
+					s.open = id
 				}
-			}
-			if open {
-				ui.Column(c.Key("fields:" + p.ID)).FillWidth().Background(pal.Ground).Children(func() {
-					a.speechFields(c, p, stt, &changed)
-				})
-			}
-		}
-		if len(set) == 0 {
-			return
-		}
-		if recording.SetUp("soniox", *stt, keys) || recording.SetUp(recording.Moss, *stt, keys) {
-			sp := stt.SpeakerLabels
-			settingRow(c, "speakers", locales.RecSttSpeakers(), "", false, func() {
-				if ui.Switch(c.Key("speakers"), &sp).Changed() {
-					stt.SpeakerLabels = sp
-					changed = true
-				}
+				a.touch()
 			})
+			ui.Show(func() bool {
+				a.track()
+				return s.open == id
+			}, func() {
+				ui.Column().Key("fields:"+id).Style(style.Width(style.Fill), style.Background(theme.C.Ground)).Children(func() {
+					a.speechFields(id, stt, providersMemo)
+				})
+			})
+		})
+
+		ui.Show(func() bool {
+			a.track()
+			if len(providersMemo.Get()) == 0 {
+				return false
+			}
+			keys := a.currentSpeechKeys()
+			return recording.SetUp("soniox", *stt, keys) || recording.SetUp(recording.Moss, *stt, keys)
+		}, func() {
+			settingRow("speakers", locales.RecSttSpeakers(), "", false, func() {
+				toggleSwitch("speakers", locales.RecSttSpeakers(), &stt.SpeakerLabels, func(bool) {
+					a.onSpeechChanged()
+				})
+			})
+		})
+	})
+
+	ui.DynamicOn(func() speechNoticeState {
+		a.track()
+		return speechNoticeState{res: s.testResult, ok: s.testOK}
+	}, func(st speechNoticeState) {
+		if st.res != "" {
+			kind, icon := "danger", "circle-alert"
+			if st.ok {
+				kind, icon = "ok", "check"
+			}
+			notice(kind, icon, st.res, nil)
 		}
 	})
-	if s.testResult != "" {
-		notice(c, map[bool]string{true: "ok", false: "danger"}[s.testOK], map[bool]string{true: "check", false: "circle-alert"}[s.testOK], s.testResult, nil)
-	}
-	label(c, locales.CommonRecording())
-	card(c, "recording", func() {
-		lang := stt.Language
-		settingRow(c, "lang", locales.RecSttLanguage(), "", true, func() {
-			if _, ok := recording.Languages[lang]; !ok {
-				lang = "auto"
+
+	label(locales.CommonRecording())
+	card("recording", func() {
+		settingRow("lang", locales.RecSttLanguage(), "", true, func() {
+			if _, ok := recording.Languages[stt.Language]; !ok {
+				stt.Language = "auto"
 			}
-			if selectBox(c, "lang", &lang, recording.LanguageCodes(), recording.LanguageName, sttControlW); lang != stt.Language {
-				stt.Language = lang
-				changed = true
-			}
+			selectBox("lang", &stt.Language, recording.LanguageCodes(), recording.LanguageName, sttControlW, func(string) {
+				a.onSpeechChanged()
+			})
 		})
-		desc := s.micText
-		if s.micTesting {
+		settingRow("test", locales.RecSttTestMic(), func() string {
+			a.track()
+			if !s.micTesting {
+				return s.micText
+			}
 			switch {
-			case a.rec.State.Starting:
-				desc = locales.RecSttMicStarting()
-			case a.rec.Active() && a.rec.State.LiveText != "":
-				desc = a.rec.State.LiveText
-			case a.rec.Active():
-				desc = locales.RecSttListening(int(recording.MicTest / time.Second))
+			case a.rec != nil && a.rec.State.Starting:
+				return locales.RecSttMicStarting()
+			case a.rec != nil && a.rec.Active() && a.rec.State.LiveText != "":
+				return a.rec.State.LiveText
+			case a.rec != nil && a.rec.Active():
+				return locales.RecSttListening(int(recording.MicTest / time.Second))
 			default:
-				desc = locales.RecTranscribing()
+				return locales.RecTranscribing()
 			}
-		}
-		settingRow(c, "test", locales.RecSttTestMic(), desc, false, func() {
-			if v := a.recView(); s.micTesting && v != nil {
-				ui.WebView(c, v).Size(1, 1).Opacity(0.01)
+		}, false, func() {
+			testLabel := func() string {
+				a.track()
+				if s.micTesting {
+					return locales.RecSttTesting()
+				}
+				return locales.RecSttRecordTest()
 			}
-			label := locales.RecSttRecordTest()
-			if s.micTesting {
-				label = locales.RecSttTesting()
-			}
-			if button(c, "test", "record", label).Disabled(a.rec.Active() || s.micTesting).Clicked() {
+			button("test", "record", testLabel).Disabled(func() bool {
+				a.track()
+				return (a.rec != nil && a.rec.Active()) || s.micTesting
+			}).OnClick(func() {
 				s.micTesting, s.micText = true, ""
+				a.touch()
 				err := a.rec.TestMicrophone(a.settings.Stt, a.online && !a.settings.WorkOffline, func(heard string) {
 					s.micTesting, s.micText = false, heard
+					if a.revSig != nil {
+						a.touch()
+					}
 				})
 				if err != nil {
 					s.micTesting, s.micText = false, err.Error()
+					a.touch()
 				}
-			}
+			})
 		})
 	})
-	if changed {
-		recording.PreferSetUp(stt, keys)
-		a.saveSettings()
-	}
 }
 
-func (a *App) speechFields(c *ui.Context, p recording.SpeechProvider, stt *store.SttSettings, changed *bool) {
+func (a *App) speechFields(id string, stt *store.SttSettings, providersMemo *ui.Memo[[]recording.SpeechProvider]) {
 	s := &a.speech
-	switch p.ID {
+	switch id {
 	case recording.OnDevice:
-		settingRow(c, "on-device", locales.RecSttOnDevice(), locales.RecSttOnDeviceDesc(), true, nil)
+		settingRow("on-device", locales.RecSttOnDevice(), locales.RecSttOnDeviceDesc(), true, nil)
 	case recording.Endpoint:
-		settingRow(c, "url", locales.CommonEndpoint(), locales.RecSttEndpointDesc(), true, func() {
-			if field(c, "url", &stt.BaseURL, "http://localhost:8000/v1").Width(sttControlW - 20).Changed() {
-				*changed = true
-			}
+		settingRow("url", locales.CommonEndpoint(), locales.RecSttEndpointDesc(), true, func() {
+			field("url", &stt.BaseURL, "http://localhost:8000/v1", func(url string) {
+				s.cancelTest()
+				s.keyAt(url)
+				a.onSpeechChanged()
+			}).Style(style.Width(sttControlW - 20))
 		})
-		settingRow(c, "model", locales.CommonModel(), "", false, func() {
-			if field(c, "model", &stt.Model, "gpt-transcribe").Width(sttControlW - 20).Changed() {
-				*changed = true
-			}
+		settingRow("model", locales.CommonModel(), "", false, func() {
+			field("model", &stt.Model, "gpt-transcribe", func(string) {
+				s.cancelTest()
+				a.onSpeechChanged()
+			}).Style(style.Width(sttControlW - 20))
 		})
-		s.keyAt(stt.BaseURL)
-		if strings.TrimSpace(stt.BaseURL) != "" {
-			settingRow(c, "key", locales.RecSttApiKey(), locales.RecSttKeyInKeychain(), false, func() {
-				ui.Row(c).Width(sttControlW).Gap(8).AlignItems(ui.Center).Children(func() {
-					if growPassword(c, "key", &s.key, locales.RecSttOptional()).Changed() {
-						a.keepEndpointKey(stt.BaseURL, s.key)
-					}
-					url, model, key := stt.BaseURL, stt.Model, s.key
-					a.sttTestButton(c, func(ctx context.Context) error {
-						return recording.TestEndpoint(ctx, url, model, key)
+		ui.Show(func() bool {
+			a.track()
+			return strings.TrimSpace(stt.BaseURL) != ""
+		}, func() {
+			settingRow("key", locales.RecSttApiKey(), locales.RecSttKeyInKeychain(), false, func() {
+				ui.Row().Style(style.Width(sttControlW), style.Gap(8), style.Align(style.Center)).Children(func() {
+					growPassword("key", &s.key, locales.RecSttOptional(), func(key string) {
+						s.cancelTest()
+						a.keepEndpointKey(stt.BaseURL, key)
+					})
+					a.sttTestButton(func() func(context.Context) error {
+						baseURL, model, apiKey := stt.BaseURL, stt.Model, s.key
+						return func(ctx context.Context) error {
+							return recording.TestEndpoint(ctx, baseURL, model, apiKey)
+						}
 					})
 				})
 			})
-		}
+		})
 	case recording.Moss:
-		ph := locales.RecSttPasteKey()
-		if s.mossSaved {
-			ph = locales.RecSttKeySaved()
-		}
-		settingRow(c, "moss-key", locales.RecSttMossKey(), locales.RecSttMossDesc(), true, func() {
-			ui.Row(c).Width(sttControlW).Gap(8).AlignItems(ui.Center).Children(func() {
-				if growPassword(c, "moss-key", &s.moss, ph).Changed() {
-					s.testResult = ""
-				}
-				key, saved := strings.TrimSpace(s.moss), s.mossSaved
-				a.sttTestButton(c, func(ctx context.Context) error {
-					if key == "" && saved {
-						key = recording.MossKey()
-					}
-					return recording.TestMossKey(ctx, key)
+		settingRow("moss-key", locales.RecSttMossKey(), locales.RecSttMossDesc(), true, func() {
+			ui.Row().Style(style.Width(sttControlW), style.Gap(8), style.Align(style.Center)).Children(func() {
+				in := growPassword("moss-key", &s.moss, "", func(string) {
+					s.cancelTest()
 				})
-				if button(c, "save-moss-key", "", locales.CommonSave()).Disabled(s.saving || strings.TrimSpace(s.moss) == "").Clicked() {
+				in.Placeholder(func() string {
+					a.track()
+					if s.mossSaved {
+						return locales.RecSttKeySaved()
+					}
+					return locales.RecSttPasteKey()
+				})
+				a.sttTestButton(func() func(context.Context) error {
+					typedKey, saved := strings.TrimSpace(s.moss), s.mossSaved
+					return func(ctx context.Context) error {
+						key := typedKey
+						if key == "" && saved {
+							key = recording.MossKey()
+						}
+						return recording.TestMossKey(ctx, key)
+					}
+				})
+				button("save-moss-key", "", locales.CommonSave()).Disabled(func() bool {
+					a.track()
+					return s.saving || strings.TrimSpace(s.moss) == ""
+				}).OnClick(func() {
 					a.saveMossKey()
-				}
+				})
 			})
 		})
 	case "soniox":
-		ph := locales.RecSttPasteKey()
-		if s.sonioxSaved {
-			ph = locales.RecSttKeySaved()
-		}
-		settingRow(c, "key", locales.RecSttSonioxKey(), locales.RecSttSonioxOnDevice(), true, func() {
-			ui.Row(c).Width(sttControlW).Gap(8).AlignItems(ui.Center).Children(func() {
-				if growPassword(c, "key", &s.soniox, ph).Changed() {
-					s.testResult = ""
-				}
-				key, saved := strings.TrimSpace(s.soniox), s.sonioxSaved
-				a.sttTestButton(c, func(ctx context.Context) error {
-					if key == "" && saved {
-						key = recording.LocalSonioxKey()
-					}
-					return recording.TestSonioxKey(ctx, key)
+		settingRow("key", locales.RecSttSonioxKey(), locales.RecSttSonioxOnDevice(), true, func() {
+			ui.Row().Style(style.Width(sttControlW), style.Gap(8), style.Align(style.Center)).Children(func() {
+				in := growPassword("key", &s.soniox, "", func(string) {
+					s.cancelTest()
 				})
-				if button(c, "save-key", "", locales.CommonSave()).Disabled(s.saving || strings.TrimSpace(s.soniox) == "").Clicked() {
+				in.Placeholder(func() string {
+					a.track()
+					if s.sonioxSaved {
+						return locales.RecSttKeySaved()
+					}
+					return locales.RecSttPasteKey()
+				})
+				a.sttTestButton(func() func(context.Context) error {
+					typedKey, saved := strings.TrimSpace(s.soniox), s.sonioxSaved
+					return func(ctx context.Context) error {
+						key := typedKey
+						if key == "" && saved {
+							key = recording.LocalSonioxKey()
+						}
+						return recording.TestSonioxKey(ctx, key)
+					}
+				})
+				button("save-key", "", locales.CommonSave()).Disabled(func() bool {
+					a.track()
+					return s.saving || strings.TrimSpace(s.soniox) == ""
+				}).OnClick(func() {
 					a.saveSonioxKey()
-				}
+				})
 			})
 		})
-		settingRow(c, "model", locales.CommonModel(), "", false, func() {
-			if field(c, "model", &stt.SonioxModel, store.SonioxModel).Width(sttControlW - 20).Changed() {
-				*changed = true
-			}
+		settingRow("model", locales.CommonModel(), "", false, func() {
+			field("model", &stt.SonioxModel, store.SonioxModel, func(string) {
+				s.cancelTest()
+				a.onSpeechChanged()
+			}).Style(style.Width(sttControlW - 20))
 		})
 	}
-	if p.Removable {
-		settingRow(c, "remove", "", "", false, func() {
-			if danger(c, "remove", locales.CommonRemove()).Disabled(s.saving).Clicked() {
-				a.removeSpeechProvider(p.ID)
+	ui.Show(func() bool {
+		for _, cur := range providersMemo.Get() {
+			if cur.ID == id {
+				return cur.Removable
 			}
+		}
+		return false
+	}, func() {
+		settingRow("remove", "", "", false, func() {
+			danger("remove", locales.CommonRemove()).Disabled(func() bool {
+				a.track()
+				return s.saving
+			}).OnClick(func() {
+				a.removeSpeechProvider(id)
+			})
 		})
-	}
+	})
 }
 
-func (a *App) sttTestButton(c *ui.Context, test func(ctx context.Context) error) {
+func (a *App) sttTestButton(prepare func() func(ctx context.Context) error) {
 	s := &a.speech
-	label := locales.RecSttTest()
-	if s.testing {
-		label = locales.RecSttTesting()
+	testLabel := func() string {
+		a.track()
+		if s.testing {
+			return locales.RecSttTesting()
+		}
+		return locales.RecSttTest()
 	}
-	if !button(c, "test", "", label).MinWidth(82).Justify(ui.Center).Disabled(s.testing).Clicked() {
-		return
-	}
-	s.testing, s.testResult = true, ""
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		err := test(ctx)
-		a.update(func() {
-			s.testing, s.testOK = false, err == nil
-			if err != nil {
-				s.testResult = err.Error()
-			} else {
-				s.testResult = locales.RecSttItWorks()
+	button("test", "", testLabel).Style(style.MinWidth(82), style.Justify(style.Center)).
+		Disabled(func() bool {
+			a.track()
+			return s.testing
+		}).
+		OnClick(func() {
+			if s.testing {
+				return
 			}
+			run := prepare()
+			s.cancelTest()
+			seq := s.testSeq
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			s.testing, s.testResult, s.testCancel = true, "", cancel
+			a.touch()
+			go func() {
+				defer cancel()
+				err := run(ctx)
+				a.update(func() {
+					if s.testSeq != seq {
+						return
+					}
+					s.testCancel = nil
+					s.testing, s.testOK = false, err == nil
+					if err != nil {
+						s.testResult = err.Error()
+					} else {
+						s.testResult = locales.RecSttItWorks()
+					}
+				})
+			}()
 		})
-	}()
 }
 
 func (a *App) keepEndpointKey(url, key string) {
@@ -960,9 +1448,8 @@ func (a *App) keepEndpointKey(url, key string) {
 }
 
 func (a *App) speechKeys() recording.Keys {
-	s := &a.speech
 	a.loadSpeechKeys()
-	return recording.KeysOf(s.sonioxSaved, s.mossSaved, a.rec.Engine != nil)
+	return a.currentSpeechKeys()
 }
 
 // sttFor is the engine a recording or transcription starts with. Which
@@ -992,18 +1479,18 @@ func (a *App) transcribeItems(m *ui.Menu, pageID string, do func(provider string
 	keys := a.speechKeys()
 	cur := a.rec.Choice(pageID, a.settings.Stt, keys)
 	for _, p := range recording.Choices(a.settings.Stt, keys) {
-		if m.Item(p.Name).Checked(p.ID == cur).Chosen() {
+		m.Item(p.Name).Checked(p.ID == cur).OnClick(func() {
 			do(p.ID)
-		}
+		})
 	}
 }
 
 func (a *App) transcribeItem(m *ui.Menu, pageID, label string, disabled bool, do func(provider string)) {
 	choices := recording.Choices(a.settings.Stt, a.speechKeys())
 	if len(choices) < 2 {
-		if m.Item(label).Disabled(disabled).Chosen() {
+		m.Item(label).Disabled(disabled).OnClick(func() {
 			do("")
-		}
+		})
 		return
 	}
 	m.Submenu(label, func(m *ui.Menu) { a.transcribeItems(m, pageID, do) }).Disabled(disabled)
@@ -1018,20 +1505,30 @@ func (a *App) preferSetUp() {
 func (a *App) removeSpeechProvider(id string) {
 	s := &a.speech
 	s.saving = true
+	if a.revSig != nil {
+		a.touch()
+	}
 	stt, keys := a.settings.Stt, a.speechKeys()
 	var err error
 	a.offMain(func() { keys, err = recording.RemoveProvider(id, &stt, keys) }, func() {
 		s.saving = false
 		if err != nil {
 			a.toast(err.Error())
+			if a.revSig != nil {
+				a.touch()
+			}
 			return
 		}
-		s.sonioxSaved, s.mossSaved, s.open, s.testResult = keys.SonioxHere, keys.MossHere, "", ""
+		s.cancelTest()
+		s.sonioxSaved, s.mossSaved, s.open, s.adding = keys.SonioxHere, keys.MossHere, "", ""
 		if id == recording.Endpoint {
 			s.key, s.kept = "", recording.KeptKey{}
 		}
 		a.settings.Stt = stt
 		a.saveSettings()
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -1042,16 +1539,26 @@ func (a *App) saveMossKey() {
 		return
 	}
 	s.saving = true
+	if a.revSig != nil {
+		a.touch()
+	}
 	var err error
 	a.offMain(func() { err = recording.SetMossKey(key) }, func() {
 		s.saving = false
 		if err != nil {
 			a.toast(locales.RecSttKeyNotSaved(err.Error()))
+			if a.revSig != nil {
+				a.touch()
+			}
 			return
 		}
-		s.moss, s.mossSaved, s.keysRead, s.testResult = "", true, true, ""
+		s.cancelTest()
+		s.moss, s.mossSaved, s.keysRead, s.adding = "", true, true, ""
 		a.preferSetUp()
 		a.toast(locales.RecSttSavedOnDevice())
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -1062,15 +1569,25 @@ func (a *App) saveSonioxKey() {
 		return
 	}
 	s.saving = true
+	if a.revSig != nil {
+		a.touch()
+	}
 	var err error
 	a.offMain(func() { err = recording.SaveSonioxKey(key) }, func() {
 		s.saving = false
 		if err != nil {
 			a.toast(err.Error())
+			if a.revSig != nil {
+				a.touch()
+			}
 			return
 		}
-		s.soniox, s.sonioxSaved, s.keysRead, s.testResult = "", true, true, ""
+		s.cancelTest()
+		s.soniox, s.sonioxSaved, s.keysRead, s.adding = "", true, true, ""
 		a.preferSetUp()
 		a.toast(locales.RecSttSavedOnDevice())
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }

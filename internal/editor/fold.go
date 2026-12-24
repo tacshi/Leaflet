@@ -1,8 +1,7 @@
 package editor
 
 import (
-	"time"
-
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -187,11 +186,13 @@ func (e *Editor) BlockTop(id string) (float32, bool) {
 	if e.foldedAway(id) {
 		return 0, false
 	}
-	if r := e.laid[id]; r.H > 0 {
-		return e.root.Y + r.Y - e.laidTop, true
+	if r, ok := e.box(id); ok {
+		return r.Y, true
 	}
-	r, ok := e.box(id)
-	return r.Y, ok
+	if r := e.laid[id]; r.H > 0 {
+		return e.rootRect().Y + r.Y - e.laidTop, true
+	}
+	return 0, false
 }
 
 func (e *Editor) foldedAway(id string) bool {
@@ -217,41 +218,77 @@ func (e *Editor) inGutter(n *doc.Node, wx, wy float32) bool {
 	return ok && n.Type == "heading" && wx < box.X && wx >= box.X-gutterWidth && wy >= box.Y && wy < box.Y+box.H
 }
 
-func (e *Editor) headingGutter(c *ui.Context, n *doc.Node, top float32, hovered bool, pal *theme.Palette) {
-	button := func(key, icon, label string, left float32, always bool) bool {
-		b := ui.ButtonBase(c.Key(key)).Absolute().Top(top).Left(left).Size(22, 22).Center().Radius(6).
-			TextColor(pal.TextMuted).Label(label).Tooltip(label).Cursor(ui.CursorPointer)
-		if b.Hovered() {
-			b.Background(pal.Hover).TextColor(pal.Text)
-		} else if !hovered && !always {
-			b.Opacity(0)
-		}
-		b.Children(func() { ui.Icon(c, theme.Icon(icon)).FontSize(13) })
-		if !b.Clicked() {
-			return false
-		}
-		e.Focus()
-		return true
+func (e *Editor) headingGutter(id string, top func() float32, hovered *ui.Signal[bool]) {
+	button := func(key string, iconName, label func() string, left float32, always func() bool, onClick func()) {
+		btnHover := ui.NewSignal(false)
+		b := ui.ButtonBase().Key(key).Style(
+			style.Position(style.Absolute), style.Top(top), style.Left(left),
+			style.Width(22), style.Height(22),
+			style.Align(style.Center), style.Justify(style.Center),
+			style.Radius(6),
+			style.TextColor(style.Palette.TextMuted),
+			style.Cursor(style.CursorPointer),
+			style.Opacity(func() float32 {
+				if btnHover.Get() || hovered.Get() || always() {
+					return 1
+				}
+				return 0
+			}),
+			style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)),
+		).Label(label).Tooltip(label).OnHover(func(in bool) { btnHover.Set(in) })
+		b.Children(func() {
+			ui.DynamicOn(iconName, func(name string) {
+				ui.Icon(theme.Icon(name)).Style(style.FontSize(13))
+			})
+		})
+		b.OnClick(func() {
+			e.Focus()
+			onClick()
+		})
 	}
-	copied := e.copied == n.ID && time.Since(e.copiedAt) < 1500*time.Millisecond
-	icon, label := "link", locales.EditorCopyHeadingLink()
-	if copied {
-		icon, label = "check", locales.CommonCopied()
+	copied := func() bool { return e.copiedSig.Get() == id }
+	button(
+		"link:"+id,
+		func() string {
+			if copied() {
+				return "check"
+			}
+			return "link"
+		},
+		func() string {
+			if copied() {
+				return locales.CommonCopied()
+			}
+			return locales.EditorCopyHeadingLink()
+		},
+		-gutterWidth,
+		copied,
+		func() {
+			e.writeClipboard(e.Host.BlockLink(id))
+			e.markCopied(id)
+		},
+	)
+	folded := func() bool {
+		e.trackBlock(id)
+		n := e.viewNode(id)
+		return n != nil && foldedHeading(n)
 	}
-	if button("link:"+n.ID, icon, label, -gutterWidth, copied) {
-		e.services.WriteClipboard(e.Host.BlockLink(n.ID))
-		e.copied, e.copiedAt = n.ID, time.Now()
-	}
-	if copied {
-		wait := 1500*time.Millisecond - time.Since(e.copiedAt)
-		ui.Box(c.Key("link-wait:" + n.ID)).Absolute().Draw(func(p *ui.Painter, _ ui.Rect) { p.After(wait) })
-	}
-	folded := foldedHeading(n)
-	icon, label = "chevron-down", locales.EditorFoldSection()
-	if folded {
-		icon, label = "chevron-right", locales.EditorUnfoldSection()
-	}
-	if button("fold:"+n.ID, icon, label, -26, folded) {
-		e.ToggleFold(n.ID)
-	}
+	button(
+		"fold:"+id,
+		func() string {
+			if folded() {
+				return "chevron-right"
+			}
+			return "chevron-down"
+		},
+		func() string {
+			if folded() {
+				return locales.EditorUnfoldSection()
+			}
+			return locales.EditorFoldSection()
+		},
+		-26,
+		folded,
+		func() { e.ToggleFold(id) },
+	)
 }

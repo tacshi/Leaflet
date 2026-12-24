@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -40,81 +41,173 @@ func (a *App) setNowPlaying(video, rec string) {
 	if video != "" && a.now == (nowPlaying{block: video}) {
 		return
 	}
+	prev := a.now
 	a.now = nowPlaying{}
-	if a.page == nil {
-		return
-	}
-	switch {
-	case rec != "":
-		a.page.editor.Content.Walk(func(n, _ *doc.Node) {
-			if n.Type == "recording" && n.Str("recording_id") == rec && a.now.block == "" {
-				a.now = nowPlaying{block: n.ID, rec: rec}
+	if a.page != nil {
+		switch {
+		case rec != "":
+			a.page.editor.Content.Walk(func(n, _ *doc.Node) {
+				if n.Type == "recording" && n.Str("recording_id") == rec && a.now.block == "" {
+					a.now = nowPlaying{block: n.ID, rec: rec}
+				}
+			})
+		case a.fileMedia[video] != "":
+			n := a.page.editor.Content.Find(video)
+			if n != nil && doc.FilePreviewKind(n.Str("name"), n.Str("mime")) == doc.FileAudio {
+				a.now, a.fileNow, a.fileNowAt = nowPlaying{block: video}, fileStatus{}, time.Now()
 			}
-		})
-	case a.fileMedia[video] != "":
-		n := a.page.editor.Content.Find(video)
-		if n != nil && doc.FilePreviewKind(n.Str("name"), n.Str("mime")) == doc.FileAudio {
-			a.now, a.fileNow, a.fileNowAt = nowPlaying{block: video}, fileStatus{}, time.Now()
 		}
+	}
+	if a.revSig != nil && (a.now != prev || a.now.block != "") {
+		a.touch()
 	}
 }
 
-func (a *App) miniPlayer(c *ui.Context) {
-	ps := a.page
-	if ps == nil || a.now.block == "" {
-		return
-	}
-	id := a.now.block
-	n := ps.editor.Content.Find(id)
-	if n == nil {
-		a.now = nowPlaying{}
-		return
-	}
-	view := ps.view.Bounds(c)
-	if top, ok := ps.editor.BlockTop(id); ok && (view.H == 0 || !headGone(top, view.Y, view.Y+view.H)) {
-		return
-	}
-	audio, ok := a.heardAudio()
-	if !ok {
-		return
-	}
-	title, pos, length, playing := audio.title, audio.pos, audio.length, audio.playing
-	toggle, seek, stop := audio.toggle, audio.seek, audio.stop
-	if playing {
-		c.After(lineTick)
-	}
-	pal := theme.Of(c)
-	ui.Row(c.Key("mini-player")).Height(48).Padding(0, 14).Gap(10).AlignItems(ui.Center).
-		Background(pal.Surface).BorderWidth(1, 0, 0, 0).BorderColor(pal.Divider).Children(func() {
-		icon, label := "play", locales.RecPlay()
-		if playing {
-			icon, label = "pause", locales.CommonPause()
+func (a *App) miniPlayer() {
+	a.ensureMounted()
+	c := ui.Current()
+	goneSig := ui.NewSignal(false)
+	ui.AfterFrame(func() {
+		ps := a.page
+		id := a.now.block
+		if ps == nil || id == "" {
+			goneSig.Set(false)
+			return
 		}
-		if iconButton(c, "toggle", icon, label).Clicked() {
-			toggle()
+		if ps.editor.Content.Find(id) == nil {
+			a.now = nowPlaying{}
+			goneSig.Set(false)
+			return
 		}
-		back := ui.ButtonBase(c.Key("back")).MaxWidth(240).Shrink(1).Height(30).Padding(0, 6).Radius(6).AlignItems(ui.Center).
-			Label(locales.CardGoToPlayer(title)).Cursor(ui.CursorPointer)
-		if back.Hovered() {
-			back.Background(pal.Hover)
+		view := ps.view.Bounds()
+		if top, ok := ps.editor.BlockTop(id); ok && (view.H == 0 || !headGone(top, view.Y, view.Y+view.H)) {
+			goneSig.Set(false)
+			return
 		}
-		back.Children(func() {
-			ui.Text(c, strings.TrimSpace(title)).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine()
+		goneSig.Set(true)
+	})
+
+	tick := ui.NewSignal(0)
+	ui.Show(func() bool {
+		a.track()
+		tick.Get()
+		if !goneSig.Get() {
+			return false
+		}
+		h, ok := a.heardAudio()
+		return ok && h.playing
+	}, func() {
+		every(c, lineTick, func() {
+			tick.Set(tick.Peek() + 1)
 		})
-		if back.Clicked() {
-			a.goToBlock(id, false)
+	})
+
+	ui.Show(func() bool {
+		a.track()
+		tick.Get()
+		if !goneSig.Get() || a.page == nil || a.now.block == "" {
+			return false
 		}
-		ui.Box(c).Grow(1).Children(func() { a.playerBar(c, pos, length, seek) })
-		follow := iconButton(c, "follow", "list", locales.CardFollowAlong())
-		if a.followOn() {
-			follow.Background(pal.AccentSoft).TextColor(pal.Accent)
+		if a.page.editor.Content.Find(a.now.block) == nil {
+			return false
 		}
-		if follow.Clicked() {
-			a.setFollow(!a.followOn())
-		}
-		if iconButton(c, "stop", "x", locales.CommonClose()).Clicked() {
-			stop()
-		}
+		_, ok := a.heardAudio()
+		return ok
+	}, func() {
+		ui.Row().Key("mini-player").Style(
+			style.Height(48), style.Padding(0, 14), style.Gap(10), style.Align(style.Center),
+			style.Background(theme.C.Surface), style.BorderColor(theme.C.Divider), style.BorderWidth(1, 0, 0, 0),
+		).Children(func() {
+			toggleLabel := func() string {
+				a.track()
+				tick.Get()
+				if h, ok := a.heardAudio(); ok && h.playing {
+					return locales.CommonPause()
+				}
+				return locales.RecPlay()
+			}
+			toggleBtn := ui.Button("").Key("toggle").Label(toggleLabel).Tooltip(toggleLabel).Style(style.Padding(6))
+			toggleBtn.Children(func() {
+				ui.Icon(func() *ui.SVG {
+					a.track()
+					tick.Get()
+					if h, ok := a.heardAudio(); ok && h.playing {
+						return theme.Icon("pause")
+					}
+					return theme.Icon("play")
+				}).Style(style.FontSize(16))
+			})
+			toggleBtn.OnClick(func() {
+				if h, ok := a.heardAudio(); ok && h.toggle != nil {
+					h.toggle()
+				}
+			})
+
+			back := ui.ButtonBase().Key("back").Style(
+				style.MaxWidth(240), style.Shrink(1), style.Height(30), style.Padding(0, 6),
+				style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer),
+				style.Dynamic(func() style.Attr {
+					return style.Hover(style.Background(theme.Of().Hover))
+				}),
+			).Label(func() string {
+				a.track()
+				h, _ := a.heardAudio()
+				return locales.CardGoToPlayer(h.title)
+			})
+			back.Children(func() {
+				ui.Text(func() string {
+					a.track()
+					h, _ := a.heardAudio()
+					return strings.TrimSpace(h.title)
+				}).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(theme.C.Text), style.SingleLine(true))
+			})
+			back.OnClick(func() {
+				if a.now.block != "" {
+					a.goToBlock(a.now.block, false)
+				}
+			})
+
+			ui.Box().Style(style.Grow(1)).Children(func() {
+				a.playerBarFunc(
+					func() time.Duration {
+						a.track()
+						tick.Get()
+						h, _ := a.heardAudio()
+						return h.pos
+					},
+					func() time.Duration {
+						a.track()
+						tick.Get()
+						h, _ := a.heardAudio()
+						return h.length
+					},
+					func(t time.Duration) {
+						if h, ok := a.heardAudio(); ok && h.seek != nil {
+							h.seek(t)
+						}
+					},
+				)
+			})
+
+			follow := iconButton("follow", "list", locales.CardFollowAlong()).Style(
+				style.Dynamic(func() style.Attr {
+					a.track()
+					if !a.followOn() {
+						return style.Attr{}
+					}
+					pal := theme.Of()
+					return style.Of(style.Background(pal.AccentSoft), style.TextColor(pal.Accent))
+				}),
+			)
+			follow.OnClick(func() {
+				a.setFollow(!a.followOn())
+			})
+			iconButton("stop", "x", locales.CommonClose()).OnClick(func() {
+				if h, ok := a.heardAudio(); ok && h.stop != nil {
+					h.stop()
+				}
+			})
+		})
 	})
 }
 
@@ -149,10 +242,16 @@ func (a *App) heardAudio() (heard, bool) {
 			seek: func(t time.Duration) {
 				pl.p.Seek(t)
 				a.watchSystemAudio()
+				if a.revSig != nil {
+					a.touch()
+				}
 			},
 			stop: func() {
 				pl.p.Pause()
 				a.now = nowPlaying{}
+				if a.revSig != nil {
+					a.touch()
+				}
 			},
 		}, true
 	}
@@ -170,7 +269,7 @@ func (a *App) heardAudio() (heard, bool) {
 
 const lineTick = 250 * time.Millisecond
 
-func (a *App) playhead(c *ui.Context, id string) (sec, length float64, ok bool) {
+func (a *App) playhead(id string) (sec, length float64, ok bool) {
 	if a.now.block != id {
 		return 0, 0, false
 	}
@@ -179,13 +278,7 @@ func (a *App) playhead(c *ui.Context, id string) (sec, length float64, ok bool) 
 		if pl == nil || pl.p == nil {
 			return 0, 0, false
 		}
-		if pl.p.Playing() {
-			c.After(lineTick)
-		}
 		return pl.p.Position().Seconds(), pl.p.Duration().Seconds(), true
-	}
-	if !a.fileNow.paused && a.fileNow.length > 0 {
-		c.After(lineTick)
 	}
 	return a.fileAt(), a.fileNow.length, true
 }
@@ -212,6 +305,9 @@ func (a *App) toggleFile(n *doc.Node) {
 	} else {
 		a.playAlone(n.ID, "")
 	}
+	if a.revSig != nil {
+		a.touch()
+	}
 	page := wv.Page()
 	go func() { _, _ = page.Eval(rendered.FilePlaying(on)) }()
 }
@@ -222,6 +318,9 @@ func (a *App) seekFile(id string, t time.Duration) {
 		return
 	}
 	a.fileNow.at, a.fileNowAt = t.Seconds(), time.Now()
+	if a.revSig != nil {
+		a.touch()
+	}
 	page := wv.Page()
 	go func() { _, _ = page.Eval(rendered.FileSeekTo(t.Seconds())) }()
 }
@@ -235,39 +334,48 @@ func skipped(pos, by, dur time.Duration) time.Duration {
 	return min(max(pos+by, 0), dur)
 }
 
-func (a *App) playerBar(c *ui.Context, pos, dur time.Duration, seek func(time.Duration)) {
-	ui.Row(c.Key("player-bar")).Gap(8).AlignItems(ui.Center).Children(func() {
-		tools(c, func() {
-			if skipButton(c, "back", "rotate-ccw", locales.CardSkipBack()).Clicked() {
-				seek(skipped(pos, -skipBy, dur))
-			}
-			if skipButton(c, "forward", "rotate-cw", locales.CardSkipForward()).Clicked() {
-				seek(skipped(pos, skipBy, dur))
-			}
+func (a *App) playerBar(pos, dur time.Duration, seek func(time.Duration)) {
+	a.playerBarFunc(func() time.Duration { return pos }, func() time.Duration { return dur }, seek)
+}
+
+func (a *App) playerBarFunc(pos, dur func() time.Duration, seek func(time.Duration)) {
+	a.ensureMounted()
+	ui.Row().Key("player-bar").Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		tools(func() {
+			skipButton("back", "rotate-ccw", locales.CardSkipBack()).OnClick(func() {
+				seek(skipped(ui.Untrack(pos), -skipBy, ui.Untrack(dur)))
+			})
+			skipButton("forward", "rotate-cw", locales.CardSkipForward()).OnClick(func() {
+				seek(skipped(ui.Untrack(pos), skipBy, ui.Untrack(dur)))
+			})
 		})
-		ui.Box(c).Grow(1).Children(func() { a.scrubBar(c, pos, dur, seek) })
+		ui.Box().Style(style.Grow(1)).Children(func() { a.scrubBarFunc(pos, dur, seek) })
 		var speed ui.Element
-		tools(c, func() {
-			speed = ui.Button(c.Key("speed"), speedLabel(a.speed())).Label(locales.CardSpeed()).Tooltip(locales.CardSpeed()).
-				Padding(4, 6).FontSize(12).FontFeatures("tnum")
+		tools(func() {
+			speed = ui.Button(func() string {
+				a.track()
+				return speedLabel(a.speed())
+			}).Key("speed").Label(locales.CardSpeed()).Tooltip(locales.CardSpeed()).
+				Style(style.Padding(4, 6), style.FontSize(12), style.FontFeatures("tnum"))
 		})
 		speed.PopoverMenuButton(func(m *ui.Menu) {
+			cur := a.speed()
 			for _, s := range playSpeeds {
-				if m.Item(speedLabel(s)).Checked(s == a.speed()).Chosen() {
+				m.Item(speedLabel(s)).Checked(s == cur).OnClick(func() {
 					a.setSpeed(s)
-				}
+				})
 			}
 		}, endMenu)
 	})
 }
 
-func skipButton(c *ui.Context, key, icon, label string) ui.Element {
-	b := ui.Button(c.Key(key), "").Label(label).Tooltip(label).Padding(6)
+func skipButton(key, icon, label string) ui.Element {
+	b := ui.Button("").Key(key).Label(label).Tooltip(label).Style(style.Padding(6))
 	b.Children(func() {
-		ui.Box(c).Size(20, 20).Center().Children(func() {
-			ui.Icon(c, theme.Icon(icon)).FontSize(20)
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
-				ui.Text(c, strconv.Itoa(int(skipBy.Seconds()))).FontSize(7.5).FontWeight(600)
+		ui.Box().Style(style.Width(20), style.Height(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(theme.Icon(icon)).Style(style.FontSize(20))
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				ui.Text(strconv.Itoa(int(skipBy.Seconds()))).Style(style.FontSize(7.5), style.FontWeight(600))
 			})
 		})
 	})
@@ -304,6 +412,9 @@ func (a *App) setSpeed(s float64) {
 			pl.p.SetSpeed(s)
 		}
 	}
+	if a.revSig != nil {
+		a.touch()
+	}
 	if a.page == nil {
 		return
 	}
@@ -338,18 +449,23 @@ func (a *App) setFollow(on bool) {
 	if err := a.st.SetValue(followKey, v); err != nil {
 		a.toast(err.Error())
 	}
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
-func (a *App) markLine(c *ui.Context, row ui.Element, block string, line int) {
-	lightLine(c, row).Bind(&a.lineRow)
-	switch key := (lineKey{block, line}); {
-	case a.line != key:
+func (a *App) markLine(row ui.Element, block string, line int) {
+	lightLine(row).Ref(&a.lineRow)
+	key := lineKey{block, line}
+	if a.line != key {
 		a.line, a.lineMoved = key, true
-		c.After(0)
-	case a.lineMoved:
-		a.lineMoved = false
-		a.followLine(c)
 	}
+	ui.AfterFrame(func() {
+		if a.line == key && a.lineMoved {
+			a.lineMoved = false
+			a.followLine()
+		}
+	})
 }
 
 const (
@@ -357,25 +473,32 @@ const (
 	lineLift  = 3
 )
 
-func lightLine(c *ui.Context, row ui.Element) ui.Element {
-	return row.Background(theme.Of(c).AccentSoft).Radius(6).Padding(lineLift, lineInset).Margin(-lineLift, -lineInset)
+func lightLine(row ui.Element) ui.Element {
+	return row.Style(
+		style.Background(theme.C.AccentSoft),
+		style.Radius(6),
+		style.Padding(lineLift, lineInset),
+		style.Margin(-lineLift, -lineInset),
+	)
 }
 
-func (a *App) followLine(c *ui.Context) {
+func (a *App) followLine() {
 	ps := a.page
 	if ps == nil || !a.followOn() {
 		return
 	}
-	if a.followAt >= 0 && ps.scroll.Y != a.followAt && !ps.scroll.Scrolling() {
+	sc := ps.scrollState()
+	curY, maxY, scrolling := ui.Untrack(sc.Y), ui.Untrack(sc.MaxY), ui.Untrack(sc.Scrolling)
+	if a.followAt >= 0 && curY != a.followAt && !scrolling {
 		a.followAt = -1
 		return
 	}
-	line, view := a.lineRow.Bounds(c), ps.view.Bounds(c)
+	line, view := a.lineRow.Bounds(), ps.view.Bounds()
 	if line.H == 0 || view.H == 0 {
 		return
 	}
-	y := min(max(ps.scroll.Y+line.Y-view.Y-view.H/3, 0), ps.scroll.MaxY)
-	ps.scroll.ScrollTo(0, y, ui.Smooth)
+	y := min(max(curY+line.Y-view.Y-view.H/3, 0), maxY)
+	sc.ScrollTo(0, y, ui.Smooth)
 	a.followAt = y
 }
 

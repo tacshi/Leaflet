@@ -27,12 +27,19 @@ func init() { forgetAllPictures = func() {} }
 // load waits for the picture at link, as views ask for it again and again.
 func load(t *testing.T, ic *imageCache, link string) ui.ImageSource {
 	t.Helper()
+	var got ui.ImageSource
+	var didFail bool
+	tt := newTester(t, func() {
+		ui.Dynamic(func() {
+			got, didFail = ic.get(link, 0)
+		})
+	}, 100, 100)
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		pic, failed := ic.get(nil, link, 0)
-		if pic != nil {
-			return pic
+		tt.Frame()
+		if got != nil {
+			return got
 		}
-		if failed {
+		if didFail {
 			t.Fatalf("%s failed", link)
 		}
 	}
@@ -43,12 +50,19 @@ func load(t *testing.T, ic *imageCache, link string) ui.ImageSource {
 // failed waits for the picture at link to fail.
 func failed(t *testing.T, ic *imageCache, link string) bool {
 	t.Helper()
+	var got ui.ImageSource
+	var didFail bool
+	tt := newTester(t, func() {
+		ui.Dynamic(func() {
+			got, didFail = ic.get(link, 0)
+		})
+	}, 100, 100)
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		pic, failed := ic.get(nil, link, 0)
-		if pic != nil {
+		tt.Frame()
+		if got != nil {
 			return false
 		}
-		if failed {
+		if didFail {
 			return true
 		}
 	}
@@ -144,7 +158,7 @@ func TestImageFailure(t *testing.T) {
 	if !failed(t, ic, fileURL(filepath.Join(root, "missing.png"))) {
 		t.Error("a missing picture has not failed")
 	}
-	if pic, failed := ic.get(nil, "", 0); pic != nil || failed {
+	if pic, failed := ic.get("", 0); pic != nil || failed {
 		t.Errorf("no link: %v, failed %v", pic, failed)
 	}
 }
@@ -295,9 +309,17 @@ func TestImageBlockOfAFileLink(t *testing.T) {
 	writeFile(t, path, pngOf(t, 3, 2))
 	n := &doc.Node{ID: "img", Type: "image", Data: map[string]any{"url": "file://" + path}}
 	h := &host{a: a}
+	var pic ui.ImageSource
+	var didFail bool
+	tt := newTester(t, func() {
+		a.mountUI()
+		ui.Dynamic(func() {
+			pic, _, didFail = h.Image(n)
+		})
+	}, 100, 100)
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		pic, _, failed := h.Image(nil, n)
-		if failed {
+		tt.Frame()
+		if didFail {
 			t.Fatal("the picture failed")
 		}
 		if pic != nil {
@@ -308,4 +330,15 @@ func TestImageBlockOfAFileLink(t *testing.T) {
 		}
 	}
 	t.Fatal("the picture did not come")
+}
+
+func TestWebPImageDecodes(t *testing.T) {
+	const onePixelWebP = "\x52\x49\x46\x46\x18\x00\x00\x00\x57\x45\x42\x50\x56\x50\x38\x4c\x0c\x00\x00\x00\x2f\x00\x00\x00\x00\x28\x72\xc9\x2a\xd3\xff\x00"
+	root := t.TempDir()
+	ic := newImageCache(root)
+	link := writeFile(t, filepath.Join(root, "pixel.webp"), []byte(onePixelWebP))
+	pic := load(t, ic, link)
+	if w, h := ui.ImageSize(pic); w != 1 || h != 1 {
+		t.Errorf("webp size %v×%v, want 1×1", w, h)
+	}
 }

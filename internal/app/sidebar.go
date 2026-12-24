@@ -3,8 +3,8 @@ package app
 import (
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/store"
@@ -18,51 +18,69 @@ const (
 	tabTodos
 )
 
-func (a *App) sidebar(c *ui.Context) {
-	pal := theme.Of(c)
-	bar := c.TitleBar()
-	ui.Row(c.Key("sidebar-top")).Height(max(bar.Height, headerHeight)).Padding(0, 8, 0, bar.Left+8).Gap(2).AlignItems(ui.Center).DragWindow().Children(func() {
-		ui.Spacer(c)
-		tools(c, func() {
-			if iconButton(c, "search", "search", locales.SidebarSearch()).Clicked() {
+func (a *App) sidebar() {
+	a.mountUI()
+	c := ui.Current()
+	ui.Row().Key("sidebar-top").Style(
+		style.Dynamic(func() style.Attr {
+			bar := c.TitleBar().Get()
+			return style.Of(style.Height(max(bar.Height, headerHeight)), style.Padding(0, 8, 0, bar.Left+8))
+		}),
+		style.Gap(2), style.Align(style.Center),
+	).DragWindow().Children(func() {
+		ui.Spacer()
+		tools(func() {
+			iconButton("search", "search", locales.SidebarSearch()).OnClick(func() {
 				a.openSearch()
-			}
-			if iconButton(c, "new-page", "square-pen", locales.SidebarNewPage()).Clicked() {
+			})
+			iconButton("new-page", "square-pen", locales.SidebarNewPage()).OnClick(func() {
 				a.newPage("", "")
-			}
-			if iconButton(c, "new-folder", "folder-plus", locales.SidebarNewFolder()).Clicked() {
+			})
+			iconButton("new-folder", "folder-plus", locales.SidebarNewFolder()).OnClick(func() {
 				a.dialogs.openRenameFolder(nil)
-			}
-			if iconButton(c, "hide-sidebar", "panel-left", locales.SidebarHide()).Clicked() {
+				a.touch()
+			})
+			iconButton("hide-sidebar", "panel-left", locales.SidebarHide()).OnClick(func() {
 				a.toggleSidebar()
-			}
+			})
 		})
 	})
-	ui.Row(c.Key("sidebar-tabs")).Padding(0, 12).Margin(0, 0, 10).Shrink(0).Children(func() {
-		tab := a.settings.SidebarTab
-		if ui.Tabs(c.Key("sidebar-tab"), &tab, locales.SidebarTabPages(), locales.SidebarTabTags(), locales.TodosTitle()).
-			Label(locales.SidebarTabsLabel()).Changed() {
-			a.sidebarTab(tab)
+	tabSig := bindPtr(a, &a.settings.SidebarTab, func(int) {
+		a.saveSettings()
+	})
+	ui.Row().Key("sidebar-tabs").Style(style.Padding(0, 12), style.NoShrink(true), style.Margin(0, 0, 10)).Children(func() {
+		ui.Tabs(tabSig, locales.SidebarTabPages(), locales.SidebarTabTags(), locales.TodosTitle()).Key("sidebar-tab").
+			Label(locales.SidebarTabsLabel())
+	})
+	ui.DynamicOn(func() int {
+		a.track()
+		return a.settings.SidebarTab
+	}, func(tab int) {
+		switch tab {
+		case tabTags:
+			a.tagsTree()
+		case tabTodos:
+			a.todosList()
+		default:
+			a.tree()
+			ui.Show(func() bool {
+				a.track()
+				return len(a.pages) == 0
+			}, func() {
+				ui.Text(locales.SidebarNoPages()).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted), style.Padding(0, 18, 12))
+			})
 		}
 	})
-	switch a.settings.SidebarTab {
-	case tabTags:
-		a.tagsTree(c)
-	case tabTodos:
-		a.todosList(c)
-	default:
-		a.tree(c)
-		if len(a.pages) == 0 {
-			ui.Text(c, locales.SidebarNoPages()).FontSize(13).TextColor(pal.TextMuted).Padding(0, 18, 12)
-		}
-	}
-	a.sidebarFooter(c)
+	a.sidebarFooter()
 }
 
 func (a *App) sidebarTab(tab int) {
 	if a.settings.SidebarTab != tab {
 		a.settings.SidebarTab = tab
 		a.saveSettings()
+		if a.revSig != nil {
+			a.touch()
+		}
 	}
 }
 
@@ -73,58 +91,71 @@ func (a *App) showSidebar(tab int) {
 	}
 }
 
-func (a *App) sectionHeader(c *ui.Context, key, title string) {
-	pal := theme.Of(c)
-	t := c.Theme()
-	ui.Row(c.Key("section:"+key)).Height(28).Padding(0, 4, 0, 0).Margin(10, 0, 2).
-		MarginStart(-(t.Space(4) + t.Space(1))).Grow(1).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(11.5).FontWeight(650).TextColor(pal.TextMuted).Grow(1).LetterSpacing(0.2)
+func (a *App) sectionHeader(key, title string) {
+	c := ui.Current()
+	ui.Row().Key("section:"+key).Style(
+		style.Height(28), style.Padding(0, 4, 0, 0),
+		style.Dynamic(func() style.Attr {
+			t := c.Theme()
+			return style.MarginStart(-(t.Space(4) + t.Space(1)))
+		}),
+		style.Grow(1), style.Align(style.Center), style.Margin(10, 0, 2),
+	).Children(func() {
+		ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(650), style.TextColor(theme.C.TextMuted), style.Grow(1), style.LetterSpacing(0.2))
 	})
 }
 
 func (a *App) folderMenu(m *ui.Menu, f store.Folder) {
-	if m.Item(locales.SidebarNewPageInFolder()).Chosen() {
+	m.Item(locales.SidebarNewPageInFolder()).OnClick(func() {
 		a.newPage("", f.ID)
-	}
+	})
 	a.defaultTemplateMenu(m, locales.TemplateDefaultForFolder(), f.Name, f.DefaultTemplateID, false, func(id string) error {
 		return a.st.SetFolderDefaultTemplate(f, id)
 	})
-	if m.Item(locales.SidebarNewFolderInFolder()).Chosen() {
+	m.Item(locales.SidebarNewFolderInFolder()).OnClick(func() {
 		a.dialogs.openNewFolder(f.ID)
-	}
-	if m.Item(locales.SidebarUploadFile()).Chosen() {
+		a.touch()
+	})
+	m.Item(locales.SidebarUploadFile()).OnClick(func() {
 		a.uploadFile(f.ID)
-	}
-	if m.Item(locales.SidebarRenameEllipsis()).Chosen() {
+	})
+	m.Item(locales.SidebarRenameEllipsis()).OnClick(func() {
 		ff := f
 		a.dialogs.openRenameFolder(&ff)
-	}
-	if m.Item(locales.SidebarMoveTo()).Chosen() {
+		a.touch()
+	})
+	m.Item(locales.SidebarMoveTo()).OnClick(func() {
 		a.dialogs.openMoveFolder(f.ID)
-	}
+		a.touch()
+	})
 	m.Separator()
-	if m.Item(locales.SidebarDeleteFolder()).Danger().Chosen() {
+	m.Item(locales.SidebarDeleteFolder()).Danger().OnClick(func() {
 		if err := a.st.DeleteFolder(f); err != nil {
 			a.toast(locales.SidebarCouldNotDelete(err.Error()))
 			return
 		}
 		a.toast(locales.SidebarFolderDeleted(f.Name))
-	}
+	})
 }
 
 func (a *App) treeOpen(kind, id string) {
-	a.treeState.Open.Add(kind + ":" + id)
+	a.ensureUI()
+	a.treeExpanded.Add(kind + ":" + id)
 	a.saveTree()
+	a.touch()
 }
 
 // saveTree keeps the folders and pages open in the sidebar in the settings
 // when they changed, for the next launch.
 func (a *App) saveTree() {
-	open := &a.treeState.Open
-	if open.Len() == len(a.settings.TreeOpen) && !slices.ContainsFunc(a.settings.TreeOpen, func(key string) bool { return !open.Has(key) }) {
+	a.ensureUI()
+	open := a.treeExpanded
+	if open.PeekLen() == len(a.settings.TreeOpen) && !slices.ContainsFunc(a.settings.TreeOpen, func(key string) bool { return !open.PeekHas(key) }) {
 		return
 	}
-	a.settings.TreeOpen = slices.Sorted(open.All())
+	keys := open.PeekKeys()
+	slices.Sort(keys)
+	a.settings.TreeOpen = keys
 	a.saveSettings()
 }
 
@@ -145,27 +176,50 @@ func (a *App) openFolders(id string) {
 	}
 }
 
-func (a *App) tree(c *ui.Context) {
-	var roots []string
-	lib := a.library()
-	for _, f := range lib.RootFolders {
-		roots = append(roots, "folder:"+f.ID)
+func (a *App) syncTreeSel() {
+	a.ensureUI()
+	want := ""
+	if a.route.Kind == "page" {
+		want = "page:" + a.route.ID
 	}
-	for _, p := range lib.Top {
-		roots = append(roots, "page:"+p.ID)
+	if a.treeSel.Peek() != want {
+		a.treeSel.Set(want)
 	}
-	for _, f := range a.files {
-		if !lib.HasFolder(f.FolderID) && f.PageID == "" {
-			roots = append(roots, "file:"+f.ID)
+}
+
+func (a *App) tree() {
+	a.mountUI()
+	if a.treeRows == nil {
+		a.treeRows = map[string]ui.Element{}
+	} else {
+		clear(a.treeRows)
+	}
+	roots := func() []string {
+		a.track()
+		var out []string
+		lib := a.library()
+		for _, f := range lib.RootFolders {
+			out = append(out, "folder:"+f.ID)
 		}
-	}
-	if len(lib.Shared) > 0 {
-		roots = append(roots, "section:shared")
-		for _, p := range lib.Shared {
-			roots = append(roots, "page:"+p.ID)
+		for _, p := range lib.Top {
+			out = append(out, "page:"+p.ID)
 		}
+		for _, f := range a.files {
+			if !lib.HasFolder(f.FolderID) && f.PageID == "" {
+				out = append(out, "file:"+f.ID)
+			}
+		}
+		if len(lib.Shared) > 0 {
+			out = append(out, "section:shared")
+			for _, p := range lib.Shared {
+				out = append(out, "page:"+p.ID)
+			}
+		}
+		return out
 	}
 	children := func(key string) []string {
+		a.track()
+		lib := a.library()
 		kind, id, _ := strings.Cut(key, ":")
 		switch kind {
 		case "folder":
@@ -191,154 +245,100 @@ func (a *App) tree(c *ui.Context) {
 		}
 		return nil
 	}
-	s := &a.treeState
-	if a.treeIn.follows(a.route.Kind + ":" + a.route.ID) {
-		a.treeRow = -1
-		if a.route.Kind == "page" {
-			open := "page:" + a.route.ID
-			for i := 0; i < s.Rows(); i++ {
-				if s.Item(i) == open {
-					a.treeRow = i
-				}
-			}
-		}
-	}
-	s.List.Selected = &a.treeRow
+	ui.Watch(func() Route {
+		a.track()
+		return a.route
+	}, func(_, _ Route) {
+		a.syncTreeSel()
+	})
+	ui.WatchFunc(func() []string {
+		return a.treeExpanded.Keys()
+	}, func(_, _ []string) {
+		a.saveTree()
+	}, slices.Equal)
+
 	// The open page stays in the accent while the editor has the keys: the
 	// gray of a list without them hardly shows on the sidebar.
-	s.List.KeepAccent = true
-	s.List.Header = func(i int) bool { return strings.HasPrefix(s.Item(i), "section:") }
-	s.List.Label = func(i int) string { return a.treeLabel(s.Item(i)) }
-	a.treeRows = a.treeRows[:0]
-	opened := s.Open.Len()
-	list := ui.Outline(c, s, roots, children, func(key string) { a.treeItem(c, key) }).Grow(1).Padding(0, 8, 12)
-	if d, ok := ui.DragOver[pageDrag](list); ok {
-		a.treeDrop(c, list, &d, nil)
-	}
-	if d, ok := ui.DragOver[folderDrag](list); ok {
-		a.treeFolderDrop(c, list, &d, nil)
-	}
-	if d, ok := ui.Drop[pageDrag](list); ok {
-		a.treeDrop(c, list, nil, &d)
-	}
-	if d, ok := ui.Drop[folderDrag](list); ok {
-		a.treeFolderDrop(c, list, nil, &d)
-	}
-	pressed, clicked := a.treeIn.after(list)
-	submitted := list.Submitted()
-	if (list.Changed() || submitted) && s.Open.Len() == opened && a.treeRow >= 0 && a.treeRow < s.Rows() {
-		key := s.Item(a.treeRow)
+	list := ui.Tree(roots, func(k string) string { return k }, children, func(key string, r ui.TreeRow) {
+		a.treeItem(key, r)
+	}).Expanded(a.treeExpanded).Select(a.treeSel).Indent(a.treeIndent()).
+		RowLabel(func(k string) string {
+			a.track()
+			return a.treeLabel(k)
+		}).Style(style.Grow(1), style.Padding(0, 8, 12))
+	list.KeepAccent()
+
+	a.treeIn.observe(list.Element, a.syncTreeSel)
+	a.bindTreeDrops(list.Element)
+
+	list.OnChange(func() {
+		key := a.treeSel.Peek()
+		kind, id, _ := strings.Cut(key, ":")
+		switch kind {
+		case "section":
+			a.syncTreeSel()
+		case "page":
+			a.openPage(id)
+		case "folder":
+			if a.treeIn.byPointer {
+				a.treeExpanded.Toggle(key)
+				a.syncTreeSel()
+			}
+		case "file":
+			if f, ok := a.fileByID(id); ok {
+				a.previewFile(f)
+			}
+			if a.treeIn.byPointer {
+				a.syncTreeSel()
+			}
+		}
+	})
+	list.OnActivate(func(key string) {
 		kind, id, _ := strings.Cut(key, ":")
 		switch kind {
 		case "page":
 			a.openPage(id)
 		case "folder":
-			if !pressed && !submitted {
-				break
-			}
-			if s.Open.Has(key) {
-				s.Open.Remove(key)
-			} else {
-				s.Open.Add(key)
+			if !a.treeIn.byPointer {
+				a.treeExpanded.Toggle(key)
 			}
 		case "file":
-			for _, f := range a.files {
-				if f.ID == id {
-					a.previewFile(f)
-				}
+			if f, ok := a.fileByID(id); ok {
+				a.previewFile(f)
 			}
 		}
-	}
-	a.saveTree()
-	if clicked && clickedOff(s, a.treeRow, func(key string) bool { return strings.HasPrefix(key, "page:") }) {
-		a.treeRow = openRow(s, roots, children, func(key string) bool { return a.route.Kind == "page" && key == "page:"+a.route.ID })
-	}
+	})
 }
 
 type treeInput struct {
-	focused bool
-	// pressedAt is when the pointer pressed the list, since the choice last
-	// changed or was submitted, and clickedAt since it last changed: a
-	// double click submits as it presses, and changes the choice as it
-	// lets go.
-	pressedAt, clickedAt time.Time
-	open                 string
-	wait                 int
+	focused   bool
+	byPointer bool
 }
 
-// handled forgets the press of a click that a row took for itself.
-func (in *treeInput) handled() { in.pressedAt, in.clickedAt = time.Time{}, time.Time{} }
-
-// clickedOff reports whether row, which a click chose, is not a page: a
-// click on a folder or a tag opens or closes it, and on a file previews
-// it, leaving the page open chosen, as a click on their menu button does.
-// The keys still move the choice to them.
-func clickedOff(s *ui.OutlineState[string], row int, page func(key string) bool) bool {
-	return row >= 0 && row < s.Rows() && !page(s.Item(row))
-}
-
-// onAccent reports whether key is the item of row, the outline's chosen
-// row, and shows in the accent: what in it has a color of its own takes
-// OnAccent then.
-func onAccent(c *ui.Context, s *ui.OutlineState[string], row int, key string) bool {
-	return row >= 0 && row < s.Rows() && s.Item(row) == key && s.List.Emphasized(c)
-}
-
-// openRow returns the row of the first item is matches, with the items
-// open now: -1 when none shows.
-func openRow(s *ui.OutlineState[string], roots []string, children func(string) []string, is func(key string) bool) int {
-	row := 0
-	var walk func(items []string) int
-	walk = func(items []string) int {
-		for _, item := range items {
-			if is(item) {
-				return row
-			}
-			row++
-			if kids := children(item); kids != nil && s.Open.Has(item) {
-				if r := walk(kids); r >= 0 {
-					return r
-				}
-			}
+func (in *treeInput) observe(list ui.Element, onBlur func()) {
+	list.OnFocus(func(focused bool) {
+		in.focused = focused
+		if !focused && onBlur != nil {
+			onBlur()
 		}
-		return -1
-	}
-	return walk(roots)
-}
-
-const clickChooses = time.Second
-
-func (in *treeInput) follows(id string) bool {
-	if id != in.open {
-		in.open, in.wait = id, 3
-	}
-	if in.wait > 0 {
-		in.wait--
-		return true
-	}
-	return !in.focused
-}
-
-// after reports whether the pointer pressed the list since its choice
-// last changed or was submitted, and whether a click chose the row chosen
-// now, not a key.
-func (in *treeInput) after(list ui.Element) (pressed, clicked bool) {
-	in.focused = list.Focused()
-	list.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown {
-			in.pressedAt, in.clickedAt = time.Now(), time.Now()
-		}
-		return false
 	})
-	recent := func(t time.Time) bool { return !t.IsZero() && time.Since(t) < clickChooses }
-	pressed, clicked = recent(in.pressedAt), list.Changed() && recent(in.clickedAt)
-	if list.Changed() || list.Submitted() {
-		in.pressedAt = time.Time{}
+	list.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			in.byPointer = ev.Button == 0
+		case ui.InputKeyDown:
+			in.byPointer = false
+		}
+	})
+}
+
+func (a *App) folderByID(id string) (store.Folder, bool) {
+	for _, f := range a.folders {
+		if f.ID == id {
+			return f, true
+		}
 	}
-	if list.Changed() {
-		in.clickedAt = time.Time{}
-	}
-	return pressed, clicked
+	return store.Folder{}, false
 }
 
 func (a *App) treeLabel(key string) string {
@@ -349,132 +349,194 @@ func (a *App) treeLabel(key string) string {
 			return locales.SidebarSharedWithMe()
 		}
 	case "folder":
-		for _, f := range a.folders {
-			if f.ID == id {
-				return f.Name
-			}
+		if f, ok := a.folderByID(id); ok {
+			return f.Name
 		}
 	case "page":
 		if p := a.pageByID(id); p != nil {
 			return p.DisplayTitle()
 		}
 	case "file":
-		for _, f := range a.files {
-			if f.ID == id {
-				return f.Name
-			}
+		if f, ok := a.fileByID(id); ok {
+			return f.Name
 		}
 	}
 	return ""
 }
 
-func (a *App) treeItem(c *ui.Context, key string) {
-	pal := theme.Of(c)
+func (a *App) treeItem(key string, r ui.TreeRow) {
 	kind, id, _ := strings.Cut(key, ":")
 	if kind == "section" {
-		a.sectionHeader(c, id, locales.SidebarSharedWithMe())
+		r.Element().IgnoreInput(true)
+		a.sectionHeader(id, locales.SidebarSharedWithMe())
 		return
 	}
-	row := ui.Row(c.Key("item:" + key)).Grow(1).Height(26).Gap(6).AlignItems(ui.Center)
+	hovered := ui.NewSignal(false)
+	dragging := ui.NewSignal(false)
+	row := ui.Row().Key("item:"+key).Style(
+		style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Height(26), style.Gap(6), style.Align(style.Center),
+		style.Opacity(func() float32 {
+			if dragging.Get() {
+				return 0.4
+			}
+			return 1
+		}),
+	)
+	row.OnHover(func(in bool) { hovered.Set(in) })
 	if kind != "file" {
-		a.treeRows = append(a.treeRows, treeRow{key, row.Bounds()})
-	}
-	hovered := row.Hovered()
-	accent := onAccent(c, &a.treeState, a.treeRow, key)
-	color := pal.Icon
-	if accent {
-		color = pal.OnAccent
-	}
-	button := func(name, icon, label string) ui.Element {
-		b := iconButton(c, name, icon, label).Size(22, 22).Padding(3).TextColor(color).IgnoreInput(!hovered)
-		if !hovered {
-			b.Opacity(0)
+		if a.treeRows == nil {
+			a.treeRows = map[string]ui.Element{}
 		}
-		return b
+		a.treeRows[key] = row
+		ui.OnCleanup(func() {
+			if a.treeRows[key] == row {
+				delete(a.treeRows, key)
+			}
+		})
+	}
+	accent := func() bool { return r.Selected() }
+	actionButton := func(name, icon, label string) ui.Element {
+		return iconButton(name, icon, label).Style(
+			style.Width(22), style.Height(22), style.Padding(3),
+			style.TextColor(func() style.Color {
+				if accent() {
+					return theme.Of().OnAccent
+				}
+				return theme.Of().Icon
+			}),
+			style.Opacity(func() float32 {
+				if hovered.Get() {
+					return 1
+				}
+				return 0
+			}),
+		).IgnoreInput(func() bool { return !hovered.Get() })
 	}
 	switch kind {
 	case "folder":
-		var f store.Folder
-		for _, x := range a.folders {
-			if x.ID == id {
-				f = x
+		folderName := func() string {
+			a.track()
+			if f, ok := a.folderByID(id); ok {
+				return f.Name
 			}
+			return ""
 		}
 		row.Children(func() {
-			icon := "folder"
-			if a.treeState.Open.Has(key) {
-				icon = "folder-open"
-			}
-			ui.Icon(c, theme.Icon(icon)).FontSize(15)
-			cutTip(ui.Text(c, f.Name).FontSize(13.5).Grow(1).SingleLine(), f.Name)
-			tools(c, func() {
-				button("more", "ellipsis", locales.SidebarFolderActions()).PopoverMenuButton(func(m *ui.Menu) { a.folderMenu(m, f) })
-			})
-		})
-		row.PopoverMenu(func(m *ui.Menu) { a.folderMenu(m, f) })
-		row.Drag(folderDrag{id})
-		if row.Dragging() {
-			row.Opacity(0.4)
-		}
-		if row.Clicked() {
-			if a.treeState.Open.Has(key) {
-				a.treeState.Open.Remove(key)
-			} else {
-				a.treeState.Open.Add(key)
-			}
-			a.treeIn.handled()
-		}
-		a.pageDrop(c, row, key)
-	case "page":
-		p := a.pageByID(id)
-		if p == nil {
-			return
-		}
-		row.Children(func() {
-			ui.Icon(c, theme.Icon("file-text")).FontSize(15)
-			title := cutTip(ui.Text(c, p.DisplayTitle()).FontSize(13.5).Grow(1).SingleLine(), p.DisplayTitle())
-			if p.Title == "" && !accent {
-				title.TextColor(pal.TextMuted)
-			}
-			tools(c, func() {
-				if hovered && a.canEdit(p.ID) && button("add", "plus", locales.PageAddSubpage()).Clicked() {
-					a.newPage(p.ID, "")
+			ui.Icon(func() *ui.SVG {
+				if r.Expanded() {
+					return theme.Icon("folder-open")
 				}
-				button("more", "ellipsis", locales.PageActions()).PopoverMenuButton(func(m *ui.Menu) { a.pageMenu(m, *p, false) })
+				return theme.Icon("folder")
+			}).Style(style.FontSize(15))
+			cutTipFunc(ui.Text(folderName).Style(style.FontSize(13.5), style.Grow(1), style.SingleLine(true)), folderName)
+			tools(func() {
+				actionButton("more", "ellipsis", locales.SidebarFolderActions()).PopoverMenuButton(func(m *ui.Menu) {
+					if f, ok := a.folderByID(id); ok {
+						a.folderMenu(m, f)
+					}
+				})
 			})
-		})
-		row.PopoverMenu(func(m *ui.Menu) { a.pageMenu(m, *p, false) })
-		if a.canEdit(id) {
-			row.Drag(pageDrag{id})
-			if row.Dragging() {
-				row.Opacity(0.4)
-			}
-			if row.Clicked() {
-				a.openPage(id)
-				a.treeIn.handled()
-			}
-		}
-		a.pageDrop(c, row, key)
-	case "file":
-		var f store.File
-		for _, x := range a.files {
-			if x.ID == id {
-				f = x
-			}
-		}
-		row.Children(func() {
-			ui.Icon(c, theme.Icon("file")).FontSize(15)
-			cutTip(ui.Text(c, f.Name).FontSize(13.5).Grow(1).SingleLine(), f.Name)
 		})
 		row.PopoverMenu(func(m *ui.Menu) {
-			if m.Item(locales.CommonOpen()).Chosen() {
+			if f, ok := a.folderByID(id); ok {
+				a.folderMenu(m, f)
+			}
+		})
+		row.Drag(folderDrag{id}).OnDragging(func(on bool) { dragging.Set(on) })
+		row.OnClick(func() {
+			a.treeExpanded.Toggle(key)
+			a.syncTreeSel()
+		})
+		r.Element().OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Mods == 0 && a.treeSel.Peek() == key {
+				a.treeExpanded.Toggle(key)
+				a.syncTreeSel()
+			}
+		})
+	case "page":
+		pageTitle := func() string {
+			a.track()
+			if p := a.pageByID(id); p != nil {
+				return p.DisplayTitle()
+			}
+			return ""
+		}
+		row.Children(func() {
+			ui.Icon(theme.Icon("file-text")).Style(style.FontSize(15))
+			cutTipFunc(ui.Text(pageTitle).Style(
+				style.FontSize(13.5), style.Grow(1), style.SingleLine(true),
+				style.Dynamic(func() style.Attr {
+					a.track()
+					p := a.pageByID(id)
+					if p != nil && p.Title == "" && !accent() {
+						return style.TextColor(theme.Of().TextMuted)
+					}
+					return style.Attr{}
+				}),
+			), pageTitle)
+			tools(func() {
+				ui.Show(func() bool {
+					a.track()
+					return hovered.Get() && a.canEdit(id)
+				}, func() {
+					actionButton("add", "plus", locales.PageAddSubpage()).OnClick(func() {
+						a.newPage(id, "")
+					})
+				})
+				actionButton("more", "ellipsis", locales.PageActions()).PopoverMenuButton(func(m *ui.Menu) {
+					if p := a.pageByID(id); p != nil {
+						a.pageMenu(m, *p, false)
+					}
+				})
+			})
+		})
+		row.PopoverMenu(func(m *ui.Menu) {
+			if p := a.pageByID(id); p != nil {
+				a.pageMenu(m, *p, false)
+			}
+		})
+		row.DragFrom(func() any {
+			if a.canEdit(id) {
+				return pageDrag{id}
+			}
+			return nil
+		}).OnDragging(func(on bool) { dragging.Set(on) })
+		row.OnClick(func() {
+			a.openPage(id)
+		})
+	case "file":
+		fileName := func() string {
+			a.track()
+			if f, ok := a.fileByID(id); ok {
+				return f.Name
+			}
+			return ""
+		}
+		row.Children(func() {
+			ui.Icon(theme.Icon("file")).Style(style.FontSize(15))
+			cutTipFunc(ui.Text(fileName).Style(style.FontSize(13.5), style.Grow(1), style.SingleLine(true)), fileName)
+		})
+		row.PopoverMenu(func(m *ui.Menu) {
+			f, ok := a.fileByID(id)
+			if !ok {
+				return
+			}
+			m.Item(locales.CommonOpen()).OnClick(func() {
 				a.previewFile(f)
-			}
-			if m.Item(locales.CardOpenExternally()).Chosen() {
+			})
+			m.Item(locales.CardOpenExternally()).OnClick(func() {
 				a.openFile(f)
-			}
-			if m.Item(locales.SidebarDeleteFile()).Danger().Chosen() {
+			})
+			m.Item(locales.SidebarDeleteFile()).Danger().OnClick(func() {
 				a.trashFile(f)
+			})
+		})
+		r.Element().OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Mods == 0 && a.treeSel.Peek() == key {
+				if f, ok := a.fileByID(id); ok {
+					a.previewFile(f)
+				}
+				a.syncTreeSel()
 			}
 		})
 	}
@@ -493,6 +555,9 @@ func (a *App) trashFile(f store.File) {
 			return
 		}
 		reread(&a.files, a.st.Files)
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -508,12 +573,7 @@ const (
 	dropLevel
 )
 
-type treeRow struct {
-	key string
-	box ui.Rect
-}
-
-func (a *App) dropSpot(c *ui.Context, d pageDrag, key string, x, y, h float32) (at int, target string, out int, ok bool) {
+func (a *App) dropSpot(d pageDrag, key string, x, y, h float32) (at int, target string, out int, ok bool) {
 	kind, id, _ := strings.Cut(key, ":")
 	p := a.pageByID(d.id)
 	if p == nil {
@@ -535,14 +595,14 @@ func (a *App) dropSpot(c *ui.Context, d pageDrag, key string, x, y, h float32) (
 	case y < h/4 && id != d.id:
 		return dropBefore, key, 0, under(t) || top
 	case y > h*3/4:
-		indent := a.treeIndent(c)
+		indent := a.treeIndent()
 		for levels := int(-x/indent) + 1; x < 0 && levels > 0 && under(t) && a.lastSibling(t, d.id); levels-- {
 			if t, out = a.pageByID(t.ParentID), out+1; t == nil {
 				return 0, "", 0, false
 			}
 		}
 		key = "page:" + t.ID
-		first := out == 0 && a.treeState.Open.Has(key) && len(a.children(t.ID)) > 0
+		first := out == 0 && a.treeExpanded != nil && a.treeExpanded.PeekHas(key) && len(a.children(t.ID)) > 0
 		return dropAfter, key, out, t.ID != d.id && (under(t) || top || first && a.canMoveInside(d.id, key))
 	case id != d.id:
 		return dropInside, key, 0, a.canMoveInside(d.id, key)
@@ -563,64 +623,142 @@ func (a *App) canMoveInside(id, key string) bool {
 	return t != nil && target != id && t.SpaceID == p.SpaceID && !a.isUnder(target, id) && a.canEdit(target)
 }
 
-func (a *App) treeIndent(c *ui.Context) float32 {
-	if a.treeState.Indent > 0 {
-		return a.treeState.Indent
+func (a *App) treeIndent() float32 {
+	if a.treeIndentPx > 0 {
+		return a.treeIndentPx
 	}
-	return c.Theme().Space(4)
+	return 16
 }
 
-func (a *App) pageDrop(c *ui.Context, row ui.Element, key string) {
-	pal := theme.Of(c)
-	spot := func(d pageDrag) (int, string, int, bool) {
-		x, y, _ := row.PointerPosition()
-		return a.dropSpot(c, d, key, x, y, row.Bounds().H)
-	}
-	if d, ok := ui.DragOver[pageDrag](row); ok {
-		if at, _, _, ok := spot(d); ok {
-			if at == dropInside {
-				row.Background(a.dropTint(key, pal)).Radius(6)
-			} else {
-				row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-					y := r.Y
-					if at == dropAfter {
-						y += r.H
-					}
-					dropLine(p, r.X, y, r.X+r.W, pal)
-				})
-			}
+func (a *App) pageDropSpot(lb ui.Rect, d pageDrag, x, y float32) (at int, target string, out int, row ui.Rect, ok bool) {
+	end, left := float32(0), lb.X+lb.W
+	for rKey, el := range a.treeRows {
+		if !el.Valid() {
+			continue
+		}
+		box := el.Bounds()
+		if box.W <= 0 || box.H <= 0 {
+			continue
+		}
+		end, left = max(end, box.Y+box.H), min(left, box.X)
+		if y >= box.Y && y < box.Y+box.H {
+			at, target, out, ok = a.dropSpot(d, rKey, x-box.X, y-box.Y, box.H)
+			return at, target, out, box, ok
 		}
 	}
-	if d, ok := ui.Drop[pageDrag](row); ok {
-		if at, target, out, ok := spot(d); ok {
+	if y >= end && end > 0 && a.canMoveInside(d.id, "") {
+		return dropAfter, "", 0, ui.Rect{X: left, Y: end, W: lb.X + lb.W - 8 - left}, true
+	}
+	return 0, "", 0, ui.Rect{}, false
+}
+
+func (a *App) folderDropSpot(lb ui.Rect, d folderDrag, y float32) (at int, target string, row ui.Rect, ok bool) {
+	end, left := float32(0), lb.X+lb.W
+	for rKey, el := range a.treeRows {
+		if !el.Valid() {
+			continue
+		}
+		box := el.Bounds()
+		if box.W <= 0 || box.H <= 0 {
+			continue
+		}
+		end, left = max(end, box.Y+box.H), min(left, box.X)
+		if y >= box.Y && y < box.Y+box.H {
+			var mark string
+			at, target, mark, ok = a.folderSpot(d, rKey, y-box.Y, box.H)
+			if mark != "" {
+				if mel, exists := a.treeRows[mark]; exists && mel.Valid() {
+					if mb := mel.Bounds(); mb.H > 0 {
+						box = mb
+					}
+				}
+			}
+			return at, target, box, ok
+		}
+	}
+	if y >= end && end > 0 && a.library().HasFolder(d.id) {
+		return dropAfter, "", ui.Rect{X: left, Y: end, W: lb.X + lb.W - 8 - left}, true
+	}
+	return 0, "", ui.Rect{}, false
+}
+
+func (a *App) bindTreeDrops(list ui.Element) {
+	var overPage *pageDrag
+	var overFolder *folderDrag
+	var dragAt ui.Point
+
+	list.OnDragOver(func(d pageDrag, over bool) {
+		if over {
+			dd := d
+			overPage = &dd
+		} else {
+			overPage = nil
+		}
+		list.Repaint()
+	})
+	list.OnDragMove(func(d pageDrag, at ui.Point) {
+		dd := d
+		overPage = &dd
+		dragAt = at
+		list.Repaint()
+	})
+	list.OnDrop(func(d pageDrag, pt ui.Point) {
+		overPage = nil
+		list.Repaint()
+		if at, target, out, _, ok := a.pageDropSpot(list.Bounds(), d, pt.X, pt.Y); ok {
+			if target == "" {
+				if err := a.pageCore().MovePage(d.id, "", func() error { return a.st.MovePage(d.id, "", "", "") }); err != nil {
+					a.toast(locales.SidebarCouldNotMove(err.Error()))
+				}
+				if a.revSig != nil {
+					a.touch()
+				}
+				return
+			}
 			a.dropPage(d.id, target, at, out > 0)
 		}
-	}
-}
+	})
 
-func (a *App) treeDrop(c *ui.Context, list ui.Element, over, dropped *pageDrag) {
-	pal := theme.Of(c)
-	spot := func(d pageDrag) (at int, target string, out int, row ui.Rect, ok bool) {
-		lb := list.Bounds()
-		lx, ly, _ := list.PointerPosition()
-		x, y := lb.X+lx, lb.Y+ly
-		end, left := float32(0), lb.X+lb.W
-		for _, r := range a.treeRows {
-			end, left = max(end, r.box.Y+r.box.H), min(left, r.box.X)
-			if y >= r.box.Y && y < r.box.Y+r.box.H {
-				at, target, out, ok = a.dropSpot(c, d, r.key, x-r.box.X, y-r.box.Y, r.box.H)
-				return at, target, out, r.box, ok
+	list.OnDragOver(func(d folderDrag, over bool) {
+		if over {
+			dd := d
+			overFolder = &dd
+		} else {
+			overFolder = nil
+		}
+		list.Repaint()
+	})
+	list.OnDragMove(func(d folderDrag, at ui.Point) {
+		dd := d
+		overFolder = &dd
+		dragAt = at
+		list.Repaint()
+	})
+	list.OnDrop(func(d folderDrag, pt ui.Point) {
+		overFolder = nil
+		list.Repaint()
+		if at, target, _, ok := a.folderDropSpot(list.Bounds(), d, pt.Y); ok {
+			if target == "" {
+				if err := a.st.MoveFolder(d.id, "", ""); err != nil {
+					a.toast(locales.SidebarCouldNotMove(err.Error()))
+				}
+				if a.revSig != nil {
+					a.touch()
+				}
+				return
 			}
+			a.dropFolder(d.id, target, at)
 		}
-		if y >= end && end > 0 && a.canMoveInside(d.id, "") {
-			return dropAfter, "", 0, ui.Rect{X: left, Y: end, W: lb.X + lb.W - 8 - left}, true
+	})
+
+	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if overPage == nil && overFolder == nil {
+			return
 		}
-		return 0, "", 0, ui.Rect{}, false
-	}
-	if over != nil {
-		if at, target, out, row, ok := spot(*over); ok {
-			lb := list.Bounds()
-			list.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		pal := theme.Peek()
+		lb := list.Bounds()
+		if overPage != nil {
+			if at, target, out, row, ok := a.pageDropSpot(lb, *overPage, dragAt.X, dragAt.Y); ok {
 				x, y := r.X+row.X-lb.X, r.Y+row.Y-lb.Y
 				switch {
 				case target == "":
@@ -631,22 +769,26 @@ func (a *App) treeDrop(c *ui.Context, list ui.Element, over, dropped *pageDrag) 
 					if at == dropAfter {
 						y += row.H
 					}
-					dropLine(p, x-float32(out)*a.treeIndent(c), y, x+row.W, pal)
+					dropLine(p, x-float32(out)*a.treeIndent(), y, x+row.W, pal)
 				}
-			})
-		}
-	}
-	if d := dropped; d != nil {
-		if at, target, out, _, ok := spot(*d); ok {
-			if target == "" {
-				if err := a.pageCore().MovePage(d.id, "", func() error { return a.st.MovePage(d.id, "", "", "") }); err != nil {
-					a.toast(locales.SidebarCouldNotMove(err.Error()))
-				}
-				return
 			}
-			a.dropPage(d.id, target, at, out > 0)
 		}
-	}
+		if overFolder != nil {
+			if at, target, row, ok := a.folderDropSpot(lb, *overFolder, dragAt.Y); ok {
+				x, y := r.X+row.X-lb.X, r.Y+row.Y-lb.Y
+				switch {
+				case target == "" || at == dropBefore || at == dropLevel:
+					dropLine(p, x, y, x+row.W, pal)
+				case at == dropInside:
+					p.Fill(ui.Rect{X: x, Y: y, W: row.W, H: row.H}, a.dropTint("folder:"+target, pal), 6)
+				case at == dropFirst:
+					dropLine(p, x+a.treeIndent(), y+row.H, x+row.W, pal)
+				default:
+					dropLine(p, x, y+row.H, x+row.W, pal)
+				}
+			}
+		}
+	})
 }
 
 // folderSpot is where a folder dragged over the row of key, at y in its height h, would go:
@@ -687,7 +829,7 @@ func (a *App) folderSpot(d folderDrag, key string, y, h float32) (at int, target
 	case y < h/4:
 		return dropBefore, id, "", true
 	case y > h*3/4:
-		if a.treeState.Open.Has(key) && len(lib.SubFolders[id]) > 0 {
+		if a.treeExpanded != nil && a.treeExpanded.PeekHas(key) && len(lib.SubFolders[id]) > 0 {
 			return dropFirst, id, "", true
 		}
 		return dropAfter, id, "", true
@@ -711,62 +853,8 @@ func (a *App) dropFolder(id, target string, at int) {
 	if err != nil {
 		a.toast(locales.SidebarCouldNotMove(err.Error()))
 	}
-}
-
-func (a *App) treeFolderDrop(c *ui.Context, list ui.Element, over, dropped *folderDrag) {
-	pal := theme.Of(c)
-	spot := func(d folderDrag) (at int, target string, row ui.Rect, ok bool) {
-		lb := list.Bounds()
-		_, ly, _ := list.PointerPosition()
-		y := lb.Y + ly
-		end, left := float32(0), lb.X+lb.W
-		for _, r := range a.treeRows {
-			end, left = max(end, r.box.Y+r.box.H), min(left, r.box.X)
-			if y >= r.box.Y && y < r.box.Y+r.box.H {
-				var mark string
-				at, target, mark, ok = a.folderSpot(d, r.key, y-r.box.Y, r.box.H)
-				box := r.box
-				for _, m := range a.treeRows {
-					if mark != "" && m.key == mark {
-						box = m.box
-					}
-				}
-				return at, target, box, ok
-			}
-		}
-		if y >= end && end > 0 && a.library().HasFolder(d.id) {
-			return dropAfter, "", ui.Rect{X: left, Y: end, W: lb.X + lb.W - 8 - left}, true
-		}
-		return 0, "", ui.Rect{}, false
-	}
-	if over != nil {
-		if at, target, row, ok := spot(*over); ok {
-			lb := list.Bounds()
-			list.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				x, y := r.X+row.X-lb.X, r.Y+row.Y-lb.Y
-				switch {
-				case target == "" || at == dropBefore || at == dropLevel:
-					dropLine(p, x, y, x+row.W, pal)
-				case at == dropInside:
-					p.Fill(ui.Rect{X: x, Y: y, W: row.W, H: row.H}, a.dropTint("folder:"+target, pal), 6)
-				case at == dropFirst:
-					dropLine(p, x+a.treeIndent(c), y+row.H, x+row.W, pal)
-				default:
-					dropLine(p, x, y+row.H, x+row.W, pal)
-				}
-			})
-		}
-	}
-	if d := dropped; d != nil {
-		if at, target, _, ok := spot(*d); ok {
-			if target == "" {
-				if err := a.st.MoveFolder(d.id, "", ""); err != nil {
-					a.toast(locales.SidebarCouldNotMove(err.Error()))
-				}
-				return
-			}
-			a.dropFolder(d.id, target, at)
-		}
+	if a.revSig != nil {
+		a.touch()
 	}
 }
 
@@ -777,8 +865,8 @@ func (a *App) shownIn(p store.Page) (parent, folder string) {
 	return p.ParentID, p.FolderID
 }
 
-func (a *App) dropTint(key string, pal *theme.Palette) ui.Color {
-	if a.route.Kind == "page" && key == "page:"+a.route.ID {
+func (a *App) dropTint(key string, pal *theme.Palette) style.Color {
+	if a.treeSel != nil && a.treeSel.Peek() == key || a.route.Kind == "page" && key == "page:"+a.route.ID {
 		return pal.OnAccent.Alpha(0.25)
 	}
 	return pal.Accent.Alpha(0.12)
@@ -819,7 +907,7 @@ func (a *App) dropPage(id, key string, at int, out bool) {
 		switch {
 		case at == dropBefore:
 			move = func() error { return a.st.MovePageBefore(id, parent, folder, t.ID) }
-		case !out && a.treeState.Open.Has(key) && len(a.children(t.ID)) > 0:
+		case !out && a.treeExpanded != nil && a.treeExpanded.PeekHas(key) && len(a.children(t.ID)) > 0:
 			parent, move = t.ID, func() error { return a.st.MovePageBefore(id, t.ID, "", "") }
 		default:
 			move = func() error { return a.st.MovePage(id, parent, folder, t.ID) }
@@ -828,113 +916,159 @@ func (a *App) dropPage(id, key string, at int, out bool) {
 	if err := a.pageCore().MovePage(id, parent, move); err != nil {
 		a.toast(locales.SidebarCouldNotMove(err.Error()))
 	}
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) pageMenu(m *ui.Menu, p store.Page, header bool) {
 	editable := a.canEdit(p.ID)
-	if header && m.Item(locales.SidebarAddSubpage()).Disabled(!editable).Chosen() {
-		a.newPage(p.ID, "")
+	if header {
+		m.Item(locales.SidebarAddSubpage()).Disabled(!editable).OnClick(func() {
+			a.newPage(p.ID, "")
+		})
 	}
 	if !p.Template {
 		a.defaultTemplateMenu(m, locales.TemplateDefaultForPage(), p.DisplayTitle(), p.DefaultTemplateID, !editable, func(id string) error {
 			return a.st.SetPageDefaultTemplate(p.ID, id)
 		})
 	}
-	if m.Item(locales.CommonRename()).Disabled(!editable).Chosen() {
+	m.Item(locales.CommonRename()).Disabled(!editable).OnClick(func() {
 		a.openPage(p.ID)
 		if a.page != nil && a.page.id == p.ID {
 			a.focusTitle(true)
 		}
-	}
+	})
 	if !p.Template {
-		if m.Item(locales.SidebarMoveTo()).Disabled(!editable).Chosen() {
+		m.Item(locales.SidebarMoveTo()).Disabled(!editable).OnClick(func() {
 			a.dialogs.openMove(p.ID)
-		}
-		if m.Item(locales.SidebarDuplicate()).Chosen() {
+			a.touch()
+		})
+		m.Item(locales.SidebarDuplicate()).OnClick(func() {
 			a.duplicatePage(p)
-		}
-		if m.Item(locales.SidebarSaveAsTemplate()).Chosen() {
+		})
+		m.Item(locales.SidebarSaveAsTemplate()).OnClick(func() {
 			a.saveAsTemplate(p)
-		}
+		})
 	}
 	m.Separator()
-	if m.Item(locales.SidebarPageHistory()).Chosen() {
+	m.Item(locales.SidebarPageHistory()).OnClick(func() {
 		a.openHistory(p.ID)
-	}
+	})
 	server := a.hasServer()
-	if !header && server && !p.Template && m.Item(locales.SidebarShareEllipsis()).Chosen() {
-		a.openShare(p.ID)
+	if !header && server && !p.Template {
+		m.Item(locales.SidebarShareEllipsis()).OnClick(func() {
+			a.openShare(p.ID)
+		})
 	}
 	m.Submenu(locales.SidebarExport(), func(m *ui.Menu) {
-		if m.Item(locales.SidebarExportMarkdown()).Chosen() {
+		m.Item(locales.SidebarExportMarkdown()).OnClick(func() {
 			a.exportMarkdown(p.ID)
-		}
-		if m.Item(locales.SidebarExportPDF()).Chosen() {
+		})
+		m.Item(locales.SidebarExportPDF()).OnClick(func() {
 			a.exportPDF(p.ID)
-		}
+		})
 	})
-	if (server || a.sync.ICloudOn()) && !p.Template && m.Item(locales.SidebarKeepOnDevice()).Checked(p.KeepOffline || a.settings.AllPagesOffline).Disabled(a.settings.AllPagesOffline).Chosen() {
-		if err := a.core().SetKeepOffline(p.ID, !p.KeepOffline); err != nil {
-			a.toast(locales.SidebarCouldNotSave(err.Error()))
-		}
+	if (server || a.sync.ICloudOn()) && !p.Template {
+		m.Item(locales.SidebarKeepOnDevice()).Checked(p.KeepOffline || a.settings.AllPagesOffline).Disabled(a.settings.AllPagesOffline).OnClick(func() {
+			if err := a.core().SetKeepOffline(p.ID, !p.KeepOffline); err != nil {
+				a.toast(locales.SidebarCouldNotSave(err.Error()))
+			}
+			if a.revSig != nil {
+				a.touch()
+			}
+		})
 	}
 	m.Separator()
-	if m.Item(locales.CommonDelete()).Danger().Disabled(!editable).Chosen() {
+	m.Item(locales.CommonDelete()).Danger().Disabled(!editable).OnClick(func() {
 		a.deletePage(p.ID)
-	}
+	})
 }
 
-func (a *App) sidebarFooter(c *ui.Context) {
-	pal := theme.Of(c)
-	ui.Row(c.Key("sidebar-footer")).Padding(8, 8, 8, 12).Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(pal.Separator).Children(func() {
-		signIn := !a.syncOn() && a.hasServer()
-		var account ui.Element
-		if signIn {
-			account = ui.ButtonBase(c.Key("account")).Grow(1).Gap(10).Padding(4).Margin(-4).Radius(7).AlignItems(ui.Center).Justify(ui.Start).
-				Label(locales.SidebarSignInToSync()).Tooltip(locales.SidebarSignInToSync())
-			if account.Hovered() {
-				account.Background(pal.Hover)
-			}
-		} else {
-			account = ui.Row(c.Key("account")).Grow(1).Gap(10).AlignItems(ui.Center)
-		}
-		account.Children(func() {
-			avatar(c, a.session.DisplayName, 26, false)
-			ui.Column(c).Grow(1).Children(func() {
-				ui.Text(c, a.session.DisplayName).FontSize(13).FontWeight(600).TextColor(pal.Text).SingleLine()
-				if status := a.accountStatus(); status != "" {
-					ui.Text(c, status).FontSize(11.5).TextColor(pal.TextMuted).SingleLine()
-				}
+func (a *App) sidebarFooter() {
+	accountBody := func() {
+		ui.DynamicOn(func() string {
+			a.track()
+			return a.session.DisplayName
+		}, func(name string) {
+			avatar(name, 26, false)
+		})
+		ui.Column().Style(style.Grow(1)).Children(func() {
+			ui.Text(func() string {
+				a.track()
+				return a.session.DisplayName
+			}).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(theme.C.Text), style.SingleLine(true))
+			ui.Show(func() bool {
+				a.track()
+				return a.accountStatus() != ""
+			}, func() {
+				ui.Text(func() string {
+					a.track()
+					return a.accountStatus()
+				}).Style(style.FontSize(11.5), style.TextColor(theme.C.TextMuted), style.SingleLine(true))
 			})
 		})
-		if signIn && account.Clicked() {
-			a.navigate(Route{Kind: "signin"})
-		}
-		tools(c, func() {
-			switch {
-			case a.updateReady != "":
-				tip := locales.SidebarRestartToUpdate(a.updateReady)
-				if iconButton(c, "update", "circle-fading-arrow-up", tip).TextColor(pal.Accent).Clicked() {
-					a.restartToUpdate()
+	}
+	ui.Row().Key("sidebar-footer").Style(
+		style.Padding(8, 8, 8, 12), style.Gap(10), style.Align(style.Center),
+		style.BorderColor(theme.C.Separator), style.BorderWidth(1, 0, 0, 0),
+	).Children(func() {
+		ui.Show(func() bool {
+			a.track()
+			return !a.syncOn() && a.hasServer()
+		}, func() {
+			account := ui.ButtonBase().Key("account").Style(
+				style.Grow(1), style.Gap(10), style.Padding(4), style.Margin(-4), style.Radius(7),
+				style.Align(style.Center), style.Justify(style.Start),
+				style.Dynamic(func() style.Attr {
+					pal := theme.Of()
+					return style.Hover(style.Background(pal.Hover))
+				}),
+			).Label(locales.SidebarSignInToSync()).Tooltip(locales.SidebarSignInToSync())
+			account.Children(accountBody)
+			account.OnClick(func() {
+				a.navigate(Route{Kind: "signin"})
+			})
+		}, func() {
+			ui.Row().Key("account").Style(style.Grow(1), style.Gap(10), style.Align(style.Center)).Children(accountBody)
+		})
+		tools(func() {
+			type updateState struct{ ready, busy string }
+			ui.DynamicOn(func() updateState {
+				a.track()
+				return updateState{a.updateReady, a.updateBusy}
+			}, func(u updateState) {
+				switch {
+				case u.ready != "":
+					tip := locales.SidebarRestartToUpdate(u.ready)
+					iconButton("update", "circle-fading-arrow-up", tip).Style(style.TextColor(theme.C.Accent)).OnClick(func() {
+						a.restartToUpdate()
+					})
+				case u.busy != "":
+					b := ui.Button("").Key("update").Label(u.busy).Tooltip(u.busy).Style(style.Padding(6)).Disabled(true)
+					b.Children(func() { ui.Spinner().Style(style.Width(16), style.Height(16)) })
 				}
-			case a.updateBusy != "":
-				b := ui.Button(c.Key("update"), "").Label(a.updateBusy).Tooltip(a.updateBusy).Padding(6).Disabled(true)
-				b.Children(func() { ui.Spinner(c).Size(16, 16) })
-			}
-			bin := iconButton(c, "bin", "trash", binName())
-			if a.route.Kind == "bin" {
-				bin.Background(pal.NavSelected).TextColor(pal.Text)
-			}
-			if bin.Clicked() {
+			})
+			iconButton("bin", "trash", binName()).Style(style.Dynamic(func() style.Attr {
+				a.track()
+				if a.route.Kind == "bin" {
+					pal := theme.Of()
+					return style.Of(style.Background(pal.NavSelected), style.TextColor(pal.Text))
+				}
+				return style.Attr{}
+			})).OnClick(func() {
 				a.toggleBin()
-			}
-			settings := iconButton(c, "settings", "settings", locales.SidebarSettings())
-			if a.settingsOpen {
-				settings.Background(pal.NavSelected).TextColor(pal.Text)
-			}
-			if settings.Clicked() {
+			})
+			iconButton("settings", "settings", locales.SidebarSettings()).Style(style.Dynamic(func() style.Attr {
+				a.track()
+				if a.settingsOpen {
+					pal := theme.Of()
+					return style.Of(style.Background(pal.NavSelected), style.TextColor(pal.Text))
+				}
+				return style.Attr{}
+			})).OnClick(func() {
 				a.openSettings("account")
-			}
+			})
 		})
 	})
 }

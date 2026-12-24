@@ -3,8 +3,6 @@ package app
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"leaflet/locales"
 )
 
@@ -16,7 +14,7 @@ func TestCommentPreviewTellsAVisitorsComment(t *testing.T) {
 	}
 	a.page.setThreads(a.st.Threads(p.ID))
 	h := &host{a: a}
-	tt := ui.NewTester(func(c *ui.Context) { h.CommentPreview(c, "b1") }, 400, 400)
+	tt := newTester(t, func() { h.CommentPreview("b1") }, 400, 400)
 	tt.Frame()
 	if !tt.HasText(locales.PanelViaPublicLink()) {
 		t.Errorf("the preview does not tell the visitor's comment from the user's: %q", tt.Texts())

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/store"
@@ -35,8 +36,8 @@ func TestSidebarNestedFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(260).FillHeight().Children(func() { a.sidebar(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(260), s.Height(s.Fill)).Children(func() { a.sidebar() })
 	}, 260, 600)
 	tt.Frame()
 	if tt.HasText("Plans") {
@@ -75,11 +76,11 @@ func TestSidebarNestedFolders(t *testing.T) {
 		}
 		x, y := f.X+f.W/2, f.Y+f.H/2
 		ty := o.Y + o.H/2 + dy
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		for i := 1; i <= 4; i++ {
-			tt.Move(x, y+(ty-y)*float32(i)/4)
+			tt.MoveTo(ui.Point{X: x, Y: y + (ty-y)*float32(i)/4})
 		}
-		tt.Release(x, ty)
+		tt.Release(ui.Point{X: x, Y: ty})
 		a.reloadAll()
 		tt.Frame()
 		tt.Frame()
@@ -129,7 +130,7 @@ func TestMoveDialogForAFolder(t *testing.T) {
 	}
 	a.reloadAll()
 	a.dialogs.openMoveFolder(work.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.moveDialog(c) }, 600, 600)
+	tt := newTester(t, func() { a.moveDialog() }, 600, 600)
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Plans") || tt.HasText("Memo") || !tt.HasText("Home") {

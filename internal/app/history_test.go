@@ -37,7 +37,7 @@ func TestNamedVersionAndChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.dialogs.historyView = 1
-	tt := ui.NewTester(func(c *ui.Context) { a.historyDialog(c) }, 1000, 700)
+	tt := newTester(t, func() { a.historyDialog() }, 1000, 700)
 	tt.Frame()
 	if !tt.HasText("Sent to legal") {
 		t.Error("the named version is not listed")
@@ -72,7 +72,7 @@ func TestUnreadableVersionIsNotRestored(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.openHistory(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.historyDialog(c) }, 1000, 700)
+	tt := newTester(t, func() { a.historyDialog() }, 1000, 700)
 	tt.Frame()
 	if !tt.HasText(locales.DialogHistoryUnreadable()) || tt.HasText(locales.DialogHistoryRestore()) {
 		t.Errorf("shown %q", tt.Texts())
@@ -122,13 +122,16 @@ func TestNarrowestWindow(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	a.sidebarW, a.panelW, a.panelOpen = sidebarMax, panelMax, true
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, windowMinW, 600)
+	tt := newTester(t, func() { a.view() }, windowMinW, 600)
 	tt.Frame()
 	var room, sidebar, panel float32
-	probe := ui.NewTester(func(c *ui.Context) {
-		room, sidebar, panel = a.pageRoom(c), a.sidebarWidth(c), a.panelWidth(c)
+	probe := newTester(t, func() {
+		ui.Effect(func() {
+			room, sidebar, panel = a.pageRoom(), a.sidebarWidth(), a.panelWidth()
+		})
 	}, windowMinW, 600)
 	probe.Frame()
+	probe.Close()
 	if page := room - panel - 1; page < pageMin-1 {
 		t.Errorf("the page is %v wide beside a sidebar of %v and a panel of %v", page, sidebar, panel)
 	}
@@ -169,7 +172,7 @@ func TestHistoryDayStaysInView(t *testing.T) {
 		a.dialogs.history[i].ID += strconv.Itoa(i)
 		a.dialogs.history[i].Label = "Kept " + strconv.Itoa(i)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.historyDialog(c) }, 1000, 700)
+	tt := newTester(t, func() { a.historyDialog() }, 1000, 700)
 	tt.Frame()
 	label := locales.Day(day.CreatedAt, time.Now())
 	before, ok := tt.Find(label)
@@ -180,7 +183,7 @@ func TestHistoryDayStaysInView(t *testing.T) {
 	if !ok {
 		t.Fatalf("no version in %v", tt.Texts())
 	}
-	tt.Scroll(first.X+20, first.Y+20, 0, 200)
+	tt.Scroll(ui.Point{X: first.X + 20, Y: first.Y + 20}, 0, 200)
 	tt.Frame()
 	if after, ok := tt.Find(label); !ok || after.Y != before.Y || after.H != before.H {
 		t.Errorf("heading %v, then %v (shown %v)", before, after, ok)
@@ -209,7 +212,7 @@ func TestHistoryStepsThroughChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.dialogs.historyView = 1
-	tt := ui.NewTester(func(c *ui.Context) { a.historyDialog(c) }, 1000, 700)
+	tt := newTester(t, func() { a.historyDialog() }, 1000, 700)
 	tt.Frame()
 	if n := len(a.dialogs.historyDiff.Hunks()); n != 2 {
 		t.Fatalf("%d changes", n)

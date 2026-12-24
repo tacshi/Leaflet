@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -37,11 +38,12 @@ type mapViews struct {
 	// the ones the views show.
 	pages, loaded map[string]*mapPage
 	built         map[string]bool
+	mounted       map[string]bool
 	failed        map[string]string
-	// chats are the ```map fences of chats a frame drew, by their code,
-	// read once each, and read the ones this frame drew.
-	chats map[string]*chatMap
-	read  map[string]bool
+	// chats are the ```map fences of chats currently shown, by their code,
+	// read once each.
+	chats    map[string]*chatMap
+	chatRefs map[string]int
 }
 
 // mapPage is the page that shows a map, as it looks.
@@ -87,23 +89,43 @@ func (s *mapService) Exit(key string) {
 // mapBlock is a map block of the open page: its map, its title and its
 // route in words, and while the pointer is on it, buttons to fill the page
 // with it, open it in a maps app and edit it.
-func (a *App) mapBlock(c *ui.Context, n *doc.Node) {
+func (a *App) mapBlock(n *doc.Node) {
+	a.ensureMounted()
 	m := doc.MapOf(n)
-	editable := a.page != nil && !a.page.editor.ReadOnly
-	box := ui.Column(c.Key("mapblock:" + n.ID)).FillWidth()
-	hovered := box.Hovered()
+	hovered := ui.NewSignal(false)
+	box := ui.Column().Key("mapblock:" + n.ID).Style(style.Width(style.Fill)).
+		OnHover(func(in bool) { hovered.Set(in) })
 	box.Children(func() {
-		a.mapCard(c, m, blockView(n.ID), false, func() {
-			shown := map[bool]float32{true: 1, false: 0}[hovered]
-			ui.Row(c).Absolute().Top(8).Left(8).Gap(2).Padding(2).Radius(8).Background(theme.Of(c).Surface).Opacity(shown).
-				IgnoreInput(shown == 0).Children(func() {
-				if barButton(c, "full", "maximize-2", locales.RenderedFullScreen(), shown).Clicked() && a.page != nil {
-					a.page.fullMap = n.ID
-				}
-				a.openMapButton(c, m, shown)
-				if editable && barButton(c, "edit", "pencil", locales.EditorEditMap(), shown).Clicked() {
-					a.dialogs.openMap(n.ID, a.page.editor)
-				}
+		a.mapCard(m, blockView(n.ID), false, func() {
+			ui.Row().Style(
+				style.Position(style.Absolute), style.Top(8), style.Left(8),
+				style.Gap(2), style.Padding(2), style.Radius(8),
+				style.Background(theme.C.Surface),
+				style.Opacity(func() float32 {
+					if hovered.Get() {
+						return 1
+					}
+					return 0
+				}),
+			).IgnoreInput(func() bool { return !hovered.Get() }).Children(func() {
+				barButton("full", "maximize-2", locales.RenderedFullScreen(), hovered).OnClick(func() {
+					if a.page != nil {
+						a.page.fullMap = n.ID
+						a.touch()
+					}
+				})
+				a.openMapButton(m, hovered)
+				ui.Show(func() bool {
+					a.track()
+					return a.page != nil && !a.page.editor.ReadOnly
+				}, func() {
+					barButton("edit", "pencil", locales.EditorEditMap(), hovered).OnClick(func() {
+						if a.page != nil {
+							a.dialogs.openMap(n.ID, a.page.editor)
+							a.touch()
+						}
+					})
+				})
 			})
 		})
 	})
@@ -111,123 +133,200 @@ func (a *App) mapBlock(c *ui.Context, n *doc.Node) {
 
 // openMapButton opens m in Apple's Maps on a Mac, and on openstreetmap.org
 // elsewhere.
-func (a *App) openMapButton(c *ui.Context, m doc.Map, shown float32) {
+func (a *App) openMapButton(m doc.Map, hovered *ui.Signal[bool]) {
+	if len(m.Places) == 0 && m.Route == nil {
+		return
+	}
 	link, label := maps.OSMURL, locales.MapOpenInOSM()
 	if runtime.GOOS == "darwin" {
 		link, label = maps.AppleMapsURL, locales.MapOpenInMaps()
 	}
 	// The link is made as the button is clicked: a map of a route alone
 	// reads all of the route's paths for its ends.
-	if (len(m.Places) > 0 || m.Route != nil) && barButton(c, "open", "external-link", label, shown).Clicked() {
+	barButton("open", "external-link", label, hovered).OnClick(func() {
 		if to := link(m); to != "" {
 			openLink(to)
 		}
-	}
+	})
 }
 
 // mapCard draws a map: on its tiles in a web view keyed key, as wide as
 // it is given, then its title and its route in words; tools, when given,
 // float over the map's corner.
-func (a *App) mapCard(c *ui.Context, m doc.Map, key string, full bool, tools func()) {
-	pal := theme.Of(c)
-	card := ui.Column(c).FillWidth().Padding(5).Radius(10).Border(1, pal.Divider).Background(pal.Surface).Role(ui.RoleGroup).Label(m.Title)
+func (a *App) mapCard(m doc.Map, key string, full bool, tools func()) {
+	card := ui.Column().Style(
+		style.Width(style.Fill), style.Padding(5), style.Radius(10),
+		style.BorderWidth(1), style.BorderColor(theme.C.Divider), style.Background(theme.C.Surface),
+	).Role(ui.RoleGroup).Label(m.Title)
 	card.Children(func() {
-		ui.Box(c).FillWidth().Height(mapHeight).Radius(7).Clip().Children(func() {
-			a.mapView(c, m, key, full)
+		ui.Box().Style(style.Width(style.Fill), style.Height(mapHeight), style.Radius(7), style.Overflow(style.Clip)).Children(func() {
+			a.mapView(m, key, full)
 			if tools != nil {
 				tools()
 			}
 		})
-		a.mapCaption(c, m)
+		a.mapCaption(m)
 	})
 }
 
 // mapCaption is a map's title, its route in a line and its legs in
 // another, in the app's language, then whose data it shows, a link to
 // the page that credits it.
-func (a *App) mapCaption(c *ui.Context, m doc.Map) {
-	pal := theme.Of(c)
-	msgs := locales.In(i18n.Locale())
-	ui.Column(c).FillWidth().Padding(9, 9, 6).Gap(3).Children(func() {
+func (a *App) mapCaption(m doc.Map) {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.Padding(9, 9, 6)).Children(func() {
 		if m.Title != "" {
-			ui.Text(c, m.Title).FontSize(14.5).FontWeight(600).TextColor(pal.Text)
+			ui.Text(m.Title).Style(style.FontSize(14.5), style.FontWeight(600), style.TextColor(theme.C.Text))
 		}
 		if r := m.Route; r != nil {
-			ui.Text(c, doc.RouteSummary(msgs, r)).FontSize(13).FontWeight(500).TextColor(pal.TextSecondary)
-			ui.Text(c, doc.RouteSteps(msgs, r)).FontSize(12.5).TextColor(pal.TextMuted)
+			ui.Text(func() string {
+				return doc.RouteSummary(locales.In(i18n.Locale()), r)
+			}).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(theme.C.TextSecondary))
+			ui.Text(func() string {
+				return doc.RouteSteps(locales.In(i18n.Locale()), r)
+			}).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted))
 		}
-		by := doc.MapCredit(msgs, m)
-		credit := ui.ButtonBase(c.Key("credit")).AlignSelf(ui.Start).Cursor(ui.CursorPointer).Label(by).
-			Tooltip(doc.MapCreditLink(m))
+		by := func() string { return doc.MapCredit(locales.In(i18n.Locale()), m) }
+		credit := ui.ButtonBase().Key("credit").Style(style.AlignSelf(style.Start), style.Cursor(style.CursorPointer)).
+			Label(by).Tooltip(doc.MapCreditLink(m))
 		credit.Children(func() {
-			ui.Text(c, by).FontSize(11).TextColor(pal.TextMuted)
+			ui.Text(by).Style(style.FontSize(11), style.TextColor(theme.C.TextMuted))
 		})
-		if credit.Clicked() {
+		credit.OnClick(func() {
 			openLink(doc.MapCreditLink(m))
-		}
+		})
 	})
+}
+
+type mapZone uint8
+
+const (
+	mapMid mapZone = iota
+	mapNear
+	mapFar
+)
+
+type mapWatchKey struct {
+	zone           mapZone
+	lang           string
+	dark           bool
+	ground, accent string
+}
+
+type mapRender struct {
+	v   *mygo.WebView
+	err string
 }
 
 // mapView is the web view of the map keyed key, made while it is near the
 // window's view.
-func (a *App) mapView(c *ui.Context, m doc.Map, key string, full bool) {
-	pal := theme.Of(c)
+func (a *App) mapView(m doc.Map, key string, full bool) {
 	mv := &a.mapViews
 	if mv.views == nil {
 		mv.views, mv.pages, mv.loaded = map[string]*mygo.WebView{}, map[string]*mapPage{}, map[string]*mapPage{}
-		mv.built, mv.failed = map[string]bool{}, map[string]string{}
+		mv.built, mv.mounted, mv.failed = map[string]bool{}, map[string]bool{}, map[string]string{}
 	}
-	// The same map twice in a frame, as an answer repeated, takes a view
-	// each: the second's key numbered, as it comes second in every frame.
-	for base, n := key, 2; mv.built[key]; n++ {
+	// The same map twice in a view, as an answer repeated, takes a view
+	// each: the second's key numbered.
+	for base, n := key, 2; mv.mounted[key] || mv.built[key]; n++ {
 		key = base + "#" + strconv.Itoa(n)
 	}
+	mv.mounted[key] = true
 	mv.built[key] = true
-	holder := ui.Box(c.Key("map:" + key)).Fill()
-	near, far := embedNear(c, holder.Bounds())
-	if full {
-		near, far = true, false
-	}
-	v := mv.views[key]
-	if far {
-		if v != nil {
-			a.letGoMap(key)
-			v = nil
-		}
+	ui.OnCleanup(func() {
+		a.letGoMap(key)
 		delete(mv.pages, key)
+		delete(mv.failed, key)
+		delete(mv.built, key)
+		delete(mv.mounted, key)
+	})
+
+	holder := ui.Box().Key("map:"+key).Style(style.Width(style.Fill), style.Height(style.Fill))
+	initZone := mapMid
+	if full {
+		initZone = mapNear
 	}
-	var page *mapPage
-	if near || v != nil {
-		page = a.mapPage(key, mapLook{m: m, lang: i18n.Locale(), dark: pal.Dark, full: full, ground: hexOf(pal.Ground), accent: hexOf(pal.Accent)})
-	}
-	if page == nil || page.html == "" {
-		if v != nil {
-			a.letGoMap(key)
-		}
-		holder.Children(func() { ui.Box(c).Fill().Background(pal.Ground) })
-		return
-	}
-	if _, failed := mv.failed[key]; v == nil && !failed && near && a.win != nil {
-		v = a.newMapView(key, full, pal)
-	}
-	if why, failed := mv.failed[key]; v == nil && failed {
-		holder.Children(func() {
-			ui.Box(c).Fill().Center().Background(pal.Ground).Children(func() {
-				ui.Text(c, locales.HostEmbedError(why)).FontSize(12.5).TextColor(pal.TextMuted)
-			})
+	zone := ui.NewSignal(initZone)
+	if !full {
+		ui.AfterFrame(func() {
+			near, far := embedNear(holder.Bounds())
+			switch {
+			case near:
+				zone.Set(mapNear)
+			case far:
+				zone.Set(mapFar)
+			default:
+				zone.Set(mapMid)
+			}
 		})
-		return
 	}
-	if v != nil && mv.loaded[key] != page {
-		v.Page().LoadHTML(page.html, rendered.MapOrigin)
-		mv.loaded[key] = page
-	}
-	holder.Children(func() {
-		if v == nil {
-			ui.Box(c).Fill().Background(pal.Ground)
+
+	renderSig := ui.NewSignal(mapRender{})
+	ui.Watch(func() mapWatchKey {
+		pal := theme.Of()
+		return mapWatchKey{
+			zone:   zone.Get(),
+			lang:   i18n.Locale(),
+			dark:   pal.Dark,
+			ground: hexOf(pal.Ground),
+			accent: hexOf(pal.Accent),
+		}
+	}, func(k, _ mapWatchKey) {
+		v := mv.views[key]
+		if k.zone == mapFar {
+			if v != nil {
+				a.letGoMap(key)
+				v = nil
+			}
+			delete(mv.pages, key)
+			renderSig.Set(mapRender{})
 			return
 		}
-		ui.WebView(c, v).Fill().Radius(7)
+		var page *mapPage
+		if k.zone == mapNear || v != nil {
+			page = a.mapPage(key, mapLook{
+				m: m, lang: k.lang, dark: k.dark, full: full,
+				ground: k.ground, accent: k.accent,
+			})
+		}
+		if page == nil || page.html == "" {
+			if v != nil {
+				a.letGoMap(key)
+			}
+			renderSig.Set(mapRender{})
+			return
+		}
+		if _, failed := mv.failed[key]; v == nil && !failed && k.zone == mapNear && a.win != nil {
+			v = a.newMapView(key, full, theme.Peek())
+		}
+		if why, failed := mv.failed[key]; v == nil && failed {
+			renderSig.Set(mapRender{err: why})
+			return
+		}
+		if v != nil && mv.loaded[key] != page {
+			v.Page().LoadHTML(page.html, rendered.MapOrigin)
+			mv.loaded[key] = page
+		}
+		renderSig.Set(mapRender{v: v})
+	})
+
+	holder.Children(func() {
+		ui.DynamicOn(renderSig.Get, func(r mapRender) {
+			if r.err != "" {
+				ui.Box().Style(
+					style.Width(style.Fill), style.Height(style.Fill),
+					style.Align(style.Center), style.Justify(style.Center),
+					style.Background(theme.C.Ground),
+				).Children(func() {
+					ui.Text(locales.HostEmbedError(r.err)).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted))
+				})
+				return
+			}
+			if r.v == nil {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C.Ground))
+				return
+			}
+			ui.WebView(r.v).Style(style.Width(style.Fill), style.Height(style.Fill), style.Radius(7))
+		})
 	})
 }
 
@@ -290,57 +389,30 @@ func (a *App) letGoMap(key string) {
 	delete(mv.loaded, key)
 }
 
-// dropMaps lets go of the map views no frame built: of maps scrolled out
-// of the page, deleted, or of a page or chat closed, with their pages, and
-// of the chats' fences no frame drew.
-func (a *App) dropMaps() {
-	mv := &a.mapViews
-	for key := range mv.views {
-		if !mv.built[key] {
-			a.letGoMap(key)
-		}
-	}
-	for key := range mv.pages {
-		if !mv.built[key] {
-			delete(mv.pages, key)
-		}
-	}
-	for key := range mv.failed {
-		if !mv.built[key] {
-			delete(mv.failed, key)
-		}
-	}
-	for code := range mv.chats {
-		if !mv.read[code] {
-			delete(mv.chats, code)
-		}
-	}
-	clear(mv.built)
-	clear(mv.read)
-}
-
 // fullMap fills the page with a map block's map, which zooms and pans
 // freely there, until its button or Escape leaves it.
-func (a *App) fullMap(c *ui.Context, n *doc.Node) {
-	pal := theme.Of(c)
+func (a *App) fullMap(n *doc.Node) {
+	a.ensureMounted()
 	m := doc.MapOf(n)
 	key := fullView(n.ID)
-	ui.Column(c.Key(key)).Fill().Padding(0, pagePadX, 16).Children(func() {
-		ui.Row(c).Height(40).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, pagePadX, 16)).Children(func() {
+		ui.Row().Style(style.Height(40), style.Gap(2), style.Align(style.Center)).Children(func() {
 			title := m.Title
 			if title == "" {
 				title = locales.HostSlashMap()
 			}
-			ui.Text(c, title).FontSize(12.5).TextColor(pal.TextMuted).Grow(1).SingleLine()
-			a.openMapButton(c, m, 1)
-			if barButton(c, "exit-full", "minimize-2", locales.RenderedExitFullScreen(), 1).Clicked() {
+			ui.Text(title).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted), style.Grow(1), style.SingleLine(true))
+			a.openMapButton(m, nil)
+			barButton("exit-full", "minimize-2", locales.RenderedExitFullScreen(), nil).OnClick(func() {
 				a.leaveFullMap()
-			}
+			})
 		})
-		ui.Box(c).Grow(1).FillWidth().Radius(8).Clip().Children(func() { a.mapView(c, m, key, true) })
-		a.mapCaption(c, m)
+		ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.Radius(8), style.Overflow(style.Clip)).Children(func() {
+			a.mapView(m, key, true)
+		})
+		a.mapCaption(m)
 	})
-	c.OnShortcut(0, ui.KeyEscape, a.leaveFullMap)
+	ui.Shortcut(0, ui.KeyEscape, a.leaveFullMap)
 }
 
 func (a *App) leaveFullMap() {
@@ -351,37 +423,58 @@ func (a *App) leaveFullMap() {
 	key := fullView(ps.fullMap)
 	ps.fullMap = ""
 	a.letGoMap(key)
+	if a.revSig != nil {
+		a.touch()
+	}
+}
+
+type chatMapState struct {
+	open bool
+	code string
 }
 
 // chatMap draws a ```map fence of an agent's answer or a comment as the
 // map it holds, once its fence closes; one that holds none shows as the
 // code it is.
-func (a *App) chatMap(c *ui.Context, b *markdown.CodeBlockView) {
-	if b.Open {
-		shimmer(c, locales.HostSlashMap(), 13)
-		return
-	}
-	ch := a.chatMapOf(b.Code())
-	if !ch.ok {
-		markdown.DefaultCodeBlock(c, b)
-		return
-	}
-	a.mapCard(c, ch.m, ch.key, false, func() {
-		ui.Row(c).Absolute().Top(8).Left(8).Gap(2).Padding(2).Radius(8).Background(theme.Of(c).Surface).Children(func() {
-			a.openMapButton(c, ch.m, 1)
+func (a *App) chatMap(b *markdown.CodeBlockView) {
+	a.ensureMounted()
+	ui.DynamicOn(func() chatMapState {
+		if b.Open() {
+			return chatMapState{open: true}
+		}
+		return chatMapState{code: b.Code()}
+	}, func(st chatMapState) {
+		if st.open {
+			shimmer(locales.HostSlashMap(), 13)
+			return
+		}
+		ch := a.chatMapOf(st.code)
+		a.retainChatMap(st.code)
+		ui.OnCleanup(func() { a.releaseChatMap(st.code) })
+		if !ch.ok {
+			markdown.DefaultCodeBlock(b)
+			return
+		}
+		a.mapCard(ch.m, ch.key, false, func() {
+			ui.Row().Style(
+				style.Position(style.Absolute), style.Top(8), style.Left(8),
+				style.Gap(2), style.Padding(2), style.Radius(8),
+				style.Background(theme.C.Surface),
+			).Children(func() {
+				a.openMapButton(ch.m, nil)
+			})
 		})
 	})
 }
 
-// chatMapOf is the map a chat's ```map fence of code holds, read the first
-// frame that draws the fence, for as long as frames do: its JSON may hold
-// a route of thousands of points, which reading it checks.
+// chatMapOf is the map a chat's ```map fence of code holds, read once while
+// shown: its JSON may hold a route of thousands of points, which reading it
+// checks.
 func (a *App) chatMapOf(code string) *chatMap {
 	mv := &a.mapViews
 	if mv.chats == nil {
-		mv.chats, mv.read = map[string]*chatMap{}, map[string]bool{}
+		mv.chats, mv.chatRefs = map[string]*chatMap{}, map[string]int{}
 	}
-	mv.read[code] = true
 	if ch := mv.chats[code]; ch != nil {
 		return ch
 	}
@@ -393,16 +486,36 @@ func (a *App) chatMapOf(code string) *chatMap {
 	return ch
 }
 
+func (a *App) retainChatMap(code string) {
+	mv := &a.mapViews
+	if mv.chatRefs == nil {
+		mv.chatRefs = map[string]int{}
+	}
+	mv.chatRefs[code]++
+}
+
+func (a *App) releaseChatMap(code string) {
+	mv := &a.mapViews
+	if mv.chatRefs[code] <= 1 {
+		delete(mv.chatRefs, code)
+		delete(mv.chats, code)
+		return
+	}
+	mv.chatRefs[code]--
+}
+
 func (d *dialogs) openMap(id string, ed *editor.Editor) {
 	d.stopMap()
 	d.mapOpen, d.mapID, d.mapEditor, d.mapError = true, id, ed, ""
 	d.mapTitle, d.mapPlaces, d.mapMode, d.mapWas = "", "", 0, doc.Map{}
 	if id == "" {
+		d.touch()
 		return
 	}
 	n := ed.Content.Find(id)
 	if n == nil {
 		d.mapOpen = false
+		d.touch()
 		return
 	}
 	m := doc.MapOf(n)
@@ -412,42 +525,69 @@ func (d *dialogs) openMap(id string, ed *editor.Editor) {
 			d.mapMode = i
 		}
 	}
+	d.touch()
 }
 
 // mapModes are the map dialog's ways a route goes, "" for none.
 var mapModes = []string{"", doc.RouteWalk, doc.RouteCycle, doc.RouteDrive, doc.RouteTransit}
 
-func (a *App) mapDialog(c *ui.Context) {
-	pal := theme.Of(c)
+func (a *App) mapDialog() {
+	a.ensureMounted()
 	d := &a.dialogs
-	dialog(c, &d.mapOpen, 560, func() {
-		dialogHeader(c, locales.DialogMapTitle(), locales.DialogMapSubtitle(), &d.mapOpen)
-		ui.Column(c).Padding(0, 20, 20).Gap(12).Children(func() {
-			field(c, "title", &d.mapTitle, locales.DialogFieldTitle())
-			ui.TextArea(c.Key("places"), &d.mapPlaces).Height(130).FontSize(13).Placeholder(locales.DialogMapPlaces())
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locales.DialogMapRoute()).FontSize(13).TextColor(pal.TextSecondary)
-				ui.Segmented(c.Key("mode"), &d.mapMode, locales.DialogMapNoRoute(), locales.MapModeWalk(), locales.MapModeCycle(),
-					locales.MapModeDrive(), locales.MapModeTransit())
+	ui.Watch(func() bool {
+		a.track()
+		return d.mapOpen
+	}, func(open, _ bool) {
+		if !open && (d.mapCancel != nil || d.mapBusy) {
+			d.stopMap()
+		}
+	})
+	dialogOnClose(&d.mapOpen, func() float32 { return 560 }, d.stopMap, func() {
+		dialogHeader(locales.DialogMapTitle(), locales.DialogMapSubtitle(), &d.mapOpen)
+		placesSig := bindPtr(a, &d.mapPlaces)
+		modeSig := bindPtr(a, &d.mapMode)
+		ui.Column().Style(style.Padding(0, 20, 20), style.Gap(12)).Children(func() {
+			field("title", &d.mapTitle, locales.DialogFieldTitle())
+			ui.TextArea(placesSig).Placeholder(locales.DialogMapPlaces()).Key("places").Style(style.Height(130), style.FontSize(13))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(locales.DialogMapRoute()).Style(style.FontSize(13), style.TextColor(theme.C.TextSecondary))
+				ui.Segmented(modeSig, locales.DialogMapNoRoute(), locales.MapModeWalk(), locales.MapModeCycle(),
+					locales.MapModeDrive(), locales.MapModeTransit()).Key("mode")
 			})
-			ui.Text(c, locales.DialogMapPrivacy()).FontSize(12).TextColor(pal.TextMuted)
-			switch {
-			case d.mapBusy:
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c).Size(13, 13)
-					ui.Text(c, locales.DialogMapFinding()).FontSize(12.5).TextColor(pal.TextMuted)
+			ui.Text(locales.DialogMapPrivacy()).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted))
+			ui.Show(func() bool {
+				a.track()
+				return d.mapBusy
+			}, func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Spinner().Style(style.Width(13), style.Height(13))
+					ui.Text(locales.DialogMapFinding()).Style(style.FontSize(12.5), style.TextColor(theme.C.TextMuted))
 				})
-			case d.mapError != "":
-				ui.Text(c, d.mapError).FontSize(12.5).TextColor(pal.DangerText)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if button(c, "cancel", "", locales.CommonCancel()).Clicked() {
+			}, func() {
+				ui.Show(func() bool {
+					a.track()
+					return d.mapError != ""
+				}, func() {
+					ui.Text(func() string {
+						a.track()
+						return d.mapError
+					}).Style(style.FontSize(12.5), style.TextColor(theme.C.DangerText))
+				})
+			})
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				button("cancel", "", locales.CommonCancel()).OnClick(func() {
 					d.mapOpen = false
 					d.stopMap()
-				}
-				if primary(c, "save", "", locales.DialogMapSave()).Disabled(d.mapBusy).Clicked() && !d.mapBusy {
-					a.saveMap()
-				}
+					a.touch()
+				})
+				primary("save", "", locales.DialogMapSave()).Disabled(func() bool {
+					a.track()
+					return d.mapBusy
+				}).OnClick(func() {
+					if !d.mapBusy {
+						a.saveMap()
+					}
+				})
 			})
 		})
 	})
@@ -460,10 +600,17 @@ func (a *App) mapDialog(c *ui.Context) {
 func (a *App) saveMap() {
 	d := &a.dialogs
 	d.stopMap()
-	title, places, mode, was, id, ed := d.mapTitle, d.mapPlaces, mapModes[d.mapMode], d.mapWas, d.mapID, d.mapEditor
+	mode := ""
+	if d.mapMode >= 0 && d.mapMode < len(mapModes) {
+		mode = mapModes[d.mapMode]
+	}
+	title, places, was, id, ed := d.mapTitle, d.mapPlaces, d.mapWas, d.mapID, d.mapEditor
 	ctx, cancel := context.WithCancel(context.Background())
 	run := d.mapRun
 	d.mapBusy, d.mapError, d.mapCancel = true, "", cancel
+	if a.revSig != nil {
+		a.touch()
+	}
 	var made doc.Map
 	var err error
 	a.offMain(func() { made, err = maps.Build(ctx, title, places, mode, was) }, func() {
@@ -472,6 +619,11 @@ func (a *App) saveMap() {
 		}
 		cancel()
 		d.mapBusy, d.mapCancel = false, nil
+		defer func() {
+			if a.revSig != nil {
+				a.touch()
+			}
+		}()
 		switch {
 		case !d.mapOpen:
 			return

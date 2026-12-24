@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents"
@@ -49,7 +52,7 @@ func TestTranscriptLinePlays(t *testing.T) {
 		default:
 		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	drain := func() {
 		mu.Lock()
 		fns := posted
 		posted = nil
@@ -57,7 +60,10 @@ func TestTranscriptLinePlays(t *testing.T) {
 		for _, fn := range fns {
 			fn()
 		}
-		a.recordingBlock(c, n)
+	}
+	tt := newTester(t, func() {
+		drain()
+		a.recordingBlock(n)
 	}, 700, 400)
 	tt.Frame()
 	deadline := time.NewTimer(2 * time.Second)
@@ -65,6 +71,7 @@ func TestTranscriptLinePlays(t *testing.T) {
 	for !tt.HasText("She could neither sleep nor concentrate.") {
 		select {
 		case <-wake:
+			drain()
 			tt.Frame()
 		case <-deadline.C:
 			t.Fatalf("transcript never loaded: %q", tt.Texts())
@@ -209,7 +216,7 @@ func TestRecordingMenuOnAViewOnlyPage(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	a.page.editor.ReadOnly = true
-	tt := ui.NewTester(func(c *ui.Context) { a.recordingBlock(c, n) }, 700, 400)
+	tt := newTester(t, func() { a.recordingBlock(n) }, 700, 400)
 	tt.Frame()
 	for _, item := range []string{locales.RecRename(), locales.RecInsertTranscript(), locales.RecSummarize(), locales.RecTranscribeAgain(), locales.CommonDelete()} {
 		if err := tt.Click(locales.RecActions()); err != nil {
@@ -249,7 +256,7 @@ func TestSummarizeRecording(t *testing.T) {
 	a.openPage(p.ID)
 	posted := make(chan func(), 4)
 	a.post = func(fn func()) { posted <- fn }
-	tt := ui.NewTester(func(c *ui.Context) { a.recordingBlock(c, n) }, 700, 400)
+	tt := newTester(t, func() { a.recordingBlock(n) }, 700, 400)
 	tt.Frame()
 	select {
 	case fn := <-posted:
@@ -446,7 +453,7 @@ func TestLongTranscriptFolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &doc.Node{ID: "b1", Type: "recording", Data: map[string]any{"recording_id": rec.ID, "title": "Call"}}
-	tt := ui.NewTester(func(c *ui.Context) { a.recordingBlock(c, n) }, 700, 900)
+	tt := newTester(t, func() { a.recordingBlock(n) }, 700, 900)
 	tt.Frame()
 	last := fmt.Sprintf("Line %d.", len(segs))
 	if !tt.HasText(fmt.Sprintf("Line %d.", doc.FoldedLines)) || tt.HasText(last) {
@@ -485,11 +492,11 @@ func TestRenameAndDeleteRecording(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	ed := a.page.editor
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(t, func() {
 		if n := ed.Content.Find("b1"); n != nil {
-			a.recordingBlock(c, n)
+			a.recordingBlock(n)
 		}
-		a.dialogs.view(c, a)
+		a.dialogs.view(a)
 	}, 700, 500)
 	tt.Frame()
 	if err := tt.Click(locales.RecActions()); err != nil {
@@ -547,7 +554,7 @@ func TestRecordingNoticeCloses(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.recordingBlock(c, n) }, 700, 400)
+	tt := newTester(t, func() { a.recordingBlock(n) }, 700, 400)
 	tt.Frame()
 	if !tt.HasText(rec.Error) || tt.HasText(locales.RecTranscriptionFailed()) || !tt.HasText(locales.RecStatus("4:33", "Soniox")) {
 		t.Fatalf("it shows %q", tt.Texts())
@@ -567,14 +574,15 @@ func TestLiveTextKeepsTwoLines(t *testing.T) {
 	a.rec = recording.NewController(a.st, a.backend)
 	n := &doc.Node{ID: "b1", Type: "recording", Data: map[string]any{"recording_id": "r1", "title": "Call"}}
 	a.rec.State = recording.State{Active: true, ID: "r1", BlockID: "b1"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			a.recordingBlock(c, n)
-			ui.Text(c, "Below")
+	tt := newTester(t, func() {
+		ui.Column().Children(func() {
+			a.recordingBlock(n)
+			ui.Text("Below")
 		})
 	}, 500, 900)
 	below := func(words int) float32 {
 		a.rec.State.LiveText = strings.TrimSpace(strings.Repeat("words heard live ", words))
+		a.touch()
 		tt.Frame()
 		r, ok := tt.Find("Below")
 		if !ok {
@@ -602,5 +610,148 @@ func TestFirstRecordingUsesTheKeysKeptHere(t *testing.T) {
 	(<-posted)()
 	if stt := a.sttFor("p1", ""); stt.Provider != "soniox" || !a.speech.sonioxSaved {
 		t.Errorf("recording with %q once they were read, Soniox set up %v", stt.Provider, a.speech.sonioxSaved)
+	}
+}
+
+func TestSpeechProviderTestSnapshotsConfigAndCancelsStaleRun(t *testing.T) {
+	keychain.Use(keys{})
+	t.Cleanup(func() { keychain.Use(mygoSecrets{}) })
+
+	type seenReq struct {
+		auth  string
+		model string
+	}
+	arrived1 := make(chan seenReq, 1)
+	canceled1 := make(chan struct{}, 1)
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseMultipartForm(4 << 20)
+		arrived1 <- seenReq{auth: r.Header.Get("Authorization"), model: r.FormValue("model")}
+		<-r.Context().Done()
+		canceled1 <- struct{}{}
+	}))
+	t.Cleanup(srv1.Close)
+
+	arrived2 := make(chan seenReq, 1)
+	release2 := make(chan struct{})
+	done2 := make(chan struct{})
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseMultipartForm(4 << 20)
+		arrived2 <- seenReq{auth: r.Header.Get("Authorization"), model: r.FormValue("model")}
+		select {
+		case <-release2:
+		case <-r.Context().Done():
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"hello"}`))
+		close(done2)
+	}))
+	t.Cleanup(srv2.Close)
+
+	a := templatesApp(t)
+	posted := make(chan func(), 16)
+	a.post = func(fn func()) { posted <- fn }
+	a.settings.Stt = store.SttSettings{Provider: recording.Endpoint, BaseURL: srv1.URL, Model: "whisper-1"}
+	a.speech.keyLoaded, a.speech.keysRead = true, true
+	a.speech.keyURL, a.speech.key, a.speech.keyTyped = srv1.URL, "secret-1", true
+	a.speech.sonioxSaved = true
+	a.speech.open = recording.Endpoint
+	t.Cleanup(func() {
+		if a.speech.keyTimer != nil {
+			a.speech.keyTimer.Stop()
+		}
+	})
+
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			a.speechSettings()
+		})
+	}, 800, 900)
+	tt.Frame()
+
+	drainPosted := func() {
+		t.Helper()
+		select {
+		case fn := <-posted:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not post update callback")
+		}
+		tt.Frame()
+	}
+
+	if err := tt.Click(locales.RecSttTest()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mutate fields immediately after clicking Test (before the worker completes dialing)
+	// to verify credentials/config were snapshotted on the UI thread with no data race.
+	a.settings.Stt.Model = "mutated-before-connect"
+	a.speech.key = "mutated-key"
+
+	select {
+	case got := <-arrived1:
+		if got.auth != "Bearer secret-1" || got.model != "whisper-1" {
+			t.Fatalf("first request saw %+v, want secret-1 and whisper-1", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first test request did not arrive")
+	}
+
+	// Edit endpoint config through the UI while the first request is in flight:
+	// it must cancel the request and clear testing/result state.
+	if err := tt.Focus("http://localhost:8000/v1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type(srv2.URL)
+	if err := tt.Focus("gpt-transcribe"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("whisper-2")
+	if err := tt.Focus(locales.RecSttOptional()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("secret-2")
+	tt.Frame()
+
+	select {
+	case <-canceled1:
+	case <-time.After(5 * time.Second):
+		t.Fatal("editing endpoint config did not cancel in-flight test")
+	}
+	drainPosted()
+	if a.speech.testing || a.speech.testResult != "" {
+		t.Fatalf("after config edit: testing=%v result=%q", a.speech.testing, a.speech.testResult)
+	}
+
+	// Start a second test on srv2, then switch to Soniox before it completes.
+	if err := tt.Click(locales.RecSttTest()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-arrived2:
+		if got.auth != "Bearer secret-2" || got.model != "whisper-2" {
+			t.Fatalf("second request saw %+v, want secret-2 and whisper-2", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second test request did not arrive")
+	}
+	if err := tt.Click(recording.ProviderName("soniox")); err != nil {
+		t.Fatal(err)
+	}
+	if a.speech.open != "soniox" {
+		t.Fatalf("expected provider switch to soniox, open=%q", a.speech.open)
+	}
+	close(release2)
+	select {
+	case <-done2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second server handler did not finish")
+	}
+	drainPosted()
+	if a.speech.testResult != "" || tt.HasText(locales.RecSttItWorks()) {
+		t.Errorf("stale speech test result shown after switching provider: %q (texts=%q)", a.speech.testResult, tt.Texts())
 	}
 }

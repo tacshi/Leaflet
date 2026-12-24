@@ -217,7 +217,7 @@ func TestUnreadablePageOpensReadOnly(t *testing.T) {
 	if a.page == nil || !a.page.live.Unreadable() || !a.page.editor.ReadOnly || a.Live(p.ID) != nil {
 		t.Fatalf("opened as %+v", a.page)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.pageNotices(c, p.ID) }, 800, 200)
+	tt := newTester(t, func() { a.pageNotices(p.ID) }, 800, 200)
 	tt.Frame()
 	if !tt.HasText(locales.PageUnreadable()) {
 		t.Errorf("no notice in %v", tt.Texts())
@@ -335,16 +335,14 @@ func TestRenameElsewhereShowsInAFocusedTitle(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		a.view(c)
+	tt := newTester(t, func() {
+		a.view()
 	}, 1300, 800)
 	a.focusTitle(false)
 	for range 3 {
 		tt.Frame()
 	}
-	if !a.page.titleIn.Focused(ctx) {
+	if !a.page.titleIn.Focused() {
 		t.Fatal("the title didn't take the focus")
 	}
 	if err := a.st.RenamePage(p.ID, "Renamed elsewhere"); err != nil {
@@ -572,7 +570,7 @@ func TestTitleSavesWithoutATimer(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	tt := ui.NewTester(func(c *ui.Context) { a.view(c) }, 1300, 800)
+	tt := newTester(t, func() { a.view() }, 1300, 800)
 	a.focusTitle(true)
 	for range 3 {
 		tt.Frame()
@@ -739,19 +737,19 @@ func TestEnterAndALineBreakInTheTitleWithoutAWindow(t *testing.T) {
 	}
 	a.reloadAll()
 	a.openPage(p.ID)
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		a.view(c)
+	tt := newTester(t, func() {
+		a.view()
 	}, 1300, 800)
 	a.focusTitle(false)
 	for range 3 {
 		tt.Frame()
 	}
-	if !a.page.titleIn.Focused(ctx) {
+	if !a.page.titleIn.Focused() {
 		t.Fatal("the title didn't take the focus")
 	}
 	a.page.title = "Trip\nplan"
+	a.touch()
+	tt.Frame()
 	tt.Type(" ")
 	tt.Frame()
 	if strings.ContainsAny(a.page.title, "\r\n") {
@@ -759,7 +757,7 @@ func TestEnterAndALineBreakInTheTitleWithoutAWindow(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.page.titleIn.Focused(ctx) {
+	if a.page.titleIn.Focused() {
 		t.Error("Enter left the focus in the title")
 	}
 }

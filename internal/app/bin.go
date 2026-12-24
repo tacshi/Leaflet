@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/core"
@@ -75,12 +76,18 @@ func (a *App) loadBin() {
 			a.bin.items, a.bin.read = items, true
 		}
 		a.loadBinShown()
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
 func (a *App) pickBin(it store.BinItem) {
 	a.bin.pick = it.BinRef
 	a.loadBinShown()
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 // loadBinShown reads the page chosen as Markdown, its links to other pages by their titles as the sidebar has them.
@@ -89,6 +96,9 @@ func (a *App) loadBinShown() {
 	it := a.binPicked()
 	if it == nil || it.Kind != store.BinPage {
 		a.bin.shown = binShownPage{}
+		if a.revSig != nil {
+			a.touch()
+		}
 		return
 	}
 	read, st, ref := a.bin.shownReads, a.st, it.BinRef
@@ -108,6 +118,9 @@ func (a *App) loadBinShown() {
 	}, func() {
 		if read == a.bin.shownReads {
 			a.bin.shown = binShownPage{of: ref, md: md}
+			if a.revSig != nil {
+				a.touch()
+			}
 		}
 	})
 }
@@ -121,62 +134,102 @@ func (a *App) binPicked() *store.BinItem {
 	return nil
 }
 
-func (a *App) binView(c *ui.Context) {
-	pal := theme.Of(c)
-	items := a.bin.items
-	a.titleBar(c, func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(0, 0, 0, 6).Shrink(1).ClipX().Children(func() {
-			ui.Icon(c, theme.Icon("trash")).FontSize(14).TextColor(pal.TextMuted).Shrink(0)
-			ui.Text(c, binName()).FontSize(13).TextColor(pal.Text).SingleLine().Shrink(1)
+func (a *App) binView() {
+	a.mountUI()
+	a.titleBar(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Margin(0, 0, 0, 6), s.Shrink(1), s.Overflow(s.ClipX)).Children(func() {
+			ui.Icon(theme.Icon("trash")).Style(s.FontSize(14), s.TextColor(theme.C.TextMuted), s.NoShrink(true))
+			ui.Text(binName()).Style(s.FontSize(13), s.TextColor(theme.C.Text), s.SingleLine(true), s.Shrink(1))
 		})
-		ui.Spacer(c)
-		a.syncStatus(c)
-		tools(c, func() {
-			if len(items) > 0 && button(c, "empty-bin", "trash", locales.BinEmptyButton(binName())).Clicked() {
-				a.bin.emptying = true
-			}
-			a.panelToggle(c)
+		ui.Spacer()
+		a.syncStatus()
+		tools(func() {
+			ui.Show(func() bool {
+				a.track()
+				return len(a.bin.items) > 0
+			}, func() {
+				button("empty-bin", "trash", locales.BinEmptyButton(binName())).OnClick(func() {
+					a.bin.emptying = true
+					a.touch()
+				})
+			})
+			a.panelToggle()
 		})
 	})
-	ui.Row(c.Key("bin")).Grow(1).FillWidth().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c.Key("bin-list")).Width(340).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(pal.Divider).Children(func() {
-			ui.Column(c).Padding(18, 18, 12).Gap(4).Children(func() {
-				ui.Text(c, binName()).FontSize(20).FontWeight(700).TextColor(pal.Text)
-				ui.Text(c, locales.BinHint(store.BinDays)).FontSize(12.5).TextColor(pal.TextMuted)
+	ui.Row().Key("bin").Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
+		ui.Column().Key("bin-list").Style(s.Width(340), s.NoShrink(true), s.BorderColor(theme.C.Divider), s.BorderWidth(0, 1, 0, 0)).Children(func() {
+			ui.Column().Style(s.Padding(18, 18, 12), s.Gap(4)).Children(func() {
+				ui.Text(binName()).Style(s.FontSize(20), s.FontWeight(700), s.TextColor(theme.C.Text))
+				ui.Text(locales.BinHint(store.BinDays)).Style(s.FontSize(12.5), s.TextColor(theme.C.TextMuted))
 			})
-			if err := a.bin.readErr; err != nil {
-				ui.Text(c, locales.BinCouldNotRead(binName(), err.Error())).FontSize(12.5).TextColor(pal.Danger).Padding(0, 18, 12)
-			}
+			ui.Show(func() bool {
+				a.track()
+				return a.bin.readErr != nil
+			}, func() {
+				ui.Text(func() string {
+					a.track()
+					if a.bin.readErr == nil {
+						return ""
+					}
+					return locales.BinCouldNotRead(binName(), a.bin.readErr.Error())
+				}).Style(s.FontSize(12.5), s.TextColor(theme.C.Danger), s.Padding(0, 18, 12))
+			})
 			// The bin shows as empty only as its last read found it so.
-			if len(items) == 0 && (!a.bin.read || a.bin.readErr != nil) {
-				return
-			}
-			if len(items) == 0 {
-				ui.Column(c).Grow(1).Center().Gap(10).Padding(24).Children(func() {
-					ui.Icon(c, theme.Icon("trash")).FontSize(30).TextColor(pal.ChartMuted)
-					ui.Text(c, locales.BinNothing(binName())).FontSize(14).TextColor(pal.TextMuted)
+			ui.Show(func() bool {
+				a.track()
+				return len(a.bin.items) == 0 && a.bin.read && a.bin.readErr == nil
+			}, func() {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(24)).Children(func() {
+					ui.Icon(theme.Icon("trash")).Style(s.FontSize(30), s.TextColor(theme.C.ChartMuted))
+					ui.Text(locales.BinNothing(binName())).Style(s.FontSize(14), s.TextColor(theme.C.TextMuted))
 				})
-				return
+			})
+			ui.Show(func() bool {
+				a.track()
+				return len(a.bin.items) > 0
+			}, func() {
+				ui.ScrollView().Key("bin-scroll").Style(s.Grow(1), s.Padding(0, 8, 12)).Children(func() {
+					ui.For(func() []store.BinItem {
+						a.track()
+						return a.bin.items
+					}, func(it store.BinItem) string {
+						return binKey(it.BinRef)
+					}, func(it store.BinItem) {
+						a.binRow(it)
+					})
+				})
+			})
+		})
+		ui.Column().Key("bin-shown").Style(s.Grow(1)).Children(func() {
+			type shownKey struct {
+				hasPick bool
+				ref     store.BinRef
+				title   string
+				pages   int
+				hasList bool
 			}
-			ui.Scroll(c.Key("bin-scroll")).Grow(1).Padding(0, 8, 12).Children(func() {
-				for _, it := range items {
-					a.binRow(c, it, pal)
+			ui.DynamicOn(func() shownKey {
+				a.track()
+				if it := a.binPicked(); it != nil {
+					return shownKey{hasPick: true, ref: it.BinRef, title: it.Title, pages: it.Pages}
+				}
+				return shownKey{hasList: len(a.bin.items) > 0}
+			}, func(k shownKey) {
+				if k.hasPick {
+					if it := ui.Untrack(a.binPicked); it != nil {
+						a.binShown(*it)
+						return
+					}
+				}
+				if k.hasList {
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
+						ui.Text(locales.BinChoose()).Style(s.TextColor(theme.C.TextMuted), s.Balance(true))
+					})
 				}
 			})
 		})
-		ui.Column(c.Key("bin-shown")).Grow(1).Children(func() {
-			if it := a.binPicked(); it != nil {
-				a.binShown(c, *it, pal)
-				return
-			}
-			if len(items) > 0 {
-				ui.Column(c).Grow(1).Center().Padding(24).Children(func() {
-					ui.Text(c, locales.BinChoose()).TextColor(pal.TextMuted).Balance()
-				})
-			}
-		})
 	})
-	a.binAlerts(c)
+	a.binAlerts()
 }
 
 func binIcon(it store.BinItem) string {
@@ -189,24 +242,27 @@ func binIcon(it store.BinItem) string {
 	return "file-text"
 }
 
-func (a *App) binRow(c *ui.Context, it store.BinItem, pal *theme.Palette) {
-	row := cutTip(ui.ButtonBase(c.Key("bin-row:"+binKey(it.BinRef))).Label(it.Title), it.Title).Padding(8, 10).Radius(7).Gap(10).
-		AlignItems(ui.Center).Justify(ui.Start).FillWidth()
-	switch {
-	case a.bin.pick == it.BinRef:
-		row.Background(pal.NavSelected)
-	case row.Hovered():
-		row.Background(pal.Hover)
-	}
+func (a *App) binRow(it store.BinItem) {
+	row := cutTip(ui.ButtonBase().Key("bin-row:"+binKey(it.BinRef)).Label(it.Title), it.Title).Style(
+		s.Padding(8, 10), s.Radius(7), s.Gap(10), s.Align(s.Center), s.Justify(s.Start), s.Width(s.Fill),
+		s.Dynamic(func() s.Attr {
+			a.track()
+			pal := theme.Of()
+			if a.bin.pick == it.BinRef {
+				return s.Background(pal.NavSelected)
+			}
+			return s.Hover(s.Background(pal.Hover))
+		}),
+	)
 	row.Children(func() {
 		if it.Icon != "" {
-			ui.Text(c, it.Icon).FontSize(15).Shrink(0)
+			ui.Text(it.Icon).Style(s.FontSize(15), s.NoShrink(true))
 		} else {
-			ui.Icon(c, theme.Icon(binIcon(it))).FontSize(15).TextColor(pal.TextMuted).Shrink(0)
+			ui.Icon(theme.Icon(binIcon(it))).Style(s.FontSize(15), s.TextColor(theme.C.TextMuted), s.NoShrink(true))
 		}
-		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-			ui.Text(c, it.Title).FontSize(13.5).FontWeight(550).TextColor(pal.Text).SingleLine()
-			ui.Text(c, core.BinWhen(it, time.Now())).FontSize(11.5).TextColor(pal.TextMuted).SingleLine()
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(2)).Children(func() {
+			ui.Text(it.Title).Style(s.FontSize(13.5), s.FontWeight(550), s.TextColor(theme.C.Text), s.SingleLine(true))
+			ui.Text(core.BinWhen(it, time.Now())).Style(s.FontSize(11.5), s.TextColor(theme.C.TextMuted), s.SingleLine(true))
 		})
 	})
 	row.PopoverMenu(func(m *ui.Menu) { a.binMenu(m, it) })
@@ -214,40 +270,53 @@ func (a *App) binRow(c *ui.Context, it store.BinItem, pal *theme.Palette) {
 }
 
 func (a *App) binMenu(m *ui.Menu, it store.BinItem) {
-	if m.Item(locales.BinRestore()).Chosen() {
+	m.Item(locales.BinRestore()).OnClick(func() {
 		a.restoreFromBin(it)
-	}
-	if it.Kind == store.BinPage && m.Item(locales.BinHistory()).Chosen() {
-		a.openHistory(it.ID)
+	})
+	if it.Kind == store.BinPage {
+		m.Item(locales.BinHistory()).OnClick(func() {
+			a.openHistory(it.ID)
+		})
 	}
 	m.Separator()
-	if m.Item(locales.BinDeleteForever()).Danger().Chosen() {
+	m.Item(locales.BinDeleteForever()).Danger().OnClick(func() {
 		item := it
 		a.bin.purging = &item
-	}
+		a.touch()
+	})
 }
 
 // binShown shows the item chosen: a page as it was, which can only be read, and its history.
-func (a *App) binShown(c *ui.Context, it store.BinItem, pal *theme.Palette) {
-	ui.Row(c.Key("bin-actions")).Padding(10, 16).Gap(8).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(pal.Divider).Children(func() {
-		ui.Icon(c, theme.Icon("trash")).FontSize(13).TextColor(pal.TextMuted).Shrink(0)
-		ui.Text(c, locales.BinInBin(binName())).FontSize(12.5).TextColor(pal.TextMuted).SingleLine().Shrink(1)
-		ui.Spacer(c)
-		if it.Kind == store.BinPage && button(c, "bin-history", "history", locales.BinHistory()).Clicked() {
-			a.openHistory(it.ID)
+func (a *App) binShown(it store.BinItem) {
+	ui.Row().Key("bin-actions").Style(s.Padding(10, 16), s.Gap(8), s.Align(s.Center), s.BorderColor(theme.C.Divider), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Icon(theme.Icon("trash")).Style(s.FontSize(13), s.TextColor(theme.C.TextMuted), s.NoShrink(true))
+		ui.Text(locales.BinInBin(binName())).Style(s.FontSize(12.5), s.TextColor(theme.C.TextMuted), s.SingleLine(true), s.Shrink(1))
+		ui.Spacer()
+		if it.Kind == store.BinPage {
+			button("bin-history", "history", locales.BinHistory()).OnClick(func() {
+				a.openHistory(it.ID)
+			})
 		}
-		if danger(c, "bin-purge", locales.BinDeleteForever()).Clicked() {
+		danger("bin-purge", locales.BinDeleteForever()).OnClick(func() {
 			item := it
 			a.bin.purging = &item
-		}
-		if primary(c, "bin-restore", "rotate-ccw", locales.BinRestore()).Clicked() {
+			a.touch()
+		})
+		primary("bin-restore", "rotate-ccw", locales.BinRestore()).OnClick(func() {
 			a.restoreFromBin(it)
-		}
+		})
 	})
-	size := float32(max(a.settings.TextSize, 12))
-	ui.Scroll(c.Key("bin-shown-scroll:" + binKey(it.BinRef))).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Padding(32, 40, 120).Gap(6).Children(func() {
-			ui.Text(c, it.Title).Font(theme.PageFamily(it.Title)).FontSize(size * 2.15).FontWeight(700).TextColor(pal.Text)
+	ui.ScrollView().Key("bin-shown-scroll:" + binKey(it.BinRef)).Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(32, 40, 120)).Children(func() {
+			ui.Text(it.Title).Style(
+				s.Dynamic(func() s.Attr {
+					a.track()
+					_ = theme.FontsChosen()
+					sz := float32(max(a.settings.TextSize, 12))
+					return s.Of(s.Font(theme.PageFamily(it.Title)), s.FontSize(sz*2.15))
+				}),
+				s.FontWeight(700), s.TextColor(theme.C.Text),
+			)
 			notes := []string{core.BinWhen(it, time.Now())}
 			switch {
 			case it.Kind == store.BinFile:
@@ -259,39 +328,68 @@ func (a *App) binShown(c *ui.Context, it store.BinItem, pal *theme.Palette) {
 				notes = append(notes, locales.BinPages(it.Pages))
 			}
 			for _, n := range notes {
-				ui.Text(c, n).FontSize(13).TextColor(pal.TextMuted)
+				ui.Text(n).Style(s.FontSize(13), s.TextColor(theme.C.TextMuted))
 			}
 			if it.Kind != store.BinPage {
 				return
 			}
-			ui.Box(c).Height(10)
-			if shown := a.bin.shown; shown.of == it.BinRef && shown.md != "" {
-				markdownView(c, shown.md, &a.pageMD).Font(theme.PageFamily(shown.md)).FontSize(size)
-			}
+			ui.Box().Style(s.Height(10))
+			ui.DynamicOn(func() string {
+				a.track()
+				if shown := a.bin.shown; shown.of == it.BinRef {
+					return shown.md
+				}
+				return ""
+			}, func(md string) {
+				if md != "" {
+					markdownView(md, &a.pageMD).Style(s.Dynamic(func() s.Attr {
+						a.track()
+						_ = theme.FontsChosen()
+						sz := float32(max(a.settings.TextSize, 12))
+						return s.Of(s.Font(theme.PageFamily(md)), s.FontSize(sz))
+					}))
+				}
+			})
 		})
 	})
 }
 
-func (a *App) binAlerts(c *ui.Context) {
-	if it := a.bin.purging; it != nil {
-		open := true
-		if confirmDestructive(c, &open, locales.BinDeleteForeverTitle(it.Title), locales.BinDeleteForeverMessage(), locales.BinDeleteForever()) {
-			item := *it
-			a.purgeFromBin(func(cr *core.Core) error { return cr.PurgeBin(item.BinRef) }, locales.BinDeletedForever(item.Title))
-		}
-		if !open {
+func (a *App) binAlerts() {
+	confirmAlert(
+		func() bool { return a.bin.purging != nil },
+		func() string {
+			a.track()
+			if a.bin.purging == nil {
+				return ""
+			}
+			return locales.BinDeleteForeverTitle(a.bin.purging.Title)
+		},
+		locales.BinDeleteForeverMessage(),
+		locales.BinDeleteForever(),
+		func() {
+			if it := a.bin.purging; it != nil {
+				item := *it
+				a.bin.purging = nil
+				a.purgeFromBin(func(cr *core.Core) error { return cr.PurgeBin(item.BinRef) }, locales.BinDeletedForever(item.Title))
+			}
+		},
+		func() {
 			a.bin.purging = nil
-		}
-	}
-	if a.bin.emptying {
-		open := true
-		if confirmDestructive(c, &open, locales.BinEmptyTitle(binName()), locales.BinEmptyMessage(), locales.BinEmptyButton(binName())) {
-			a.purgeFromBin((*core.Core).EmptyBin, locales.BinEmptied(binName()))
-		}
-		if !open {
+		},
+	)
+	confirmAlert(
+		func() bool { return a.bin.emptying },
+		locales.BinEmptyTitle(binName()),
+		locales.BinEmptyMessage(),
+		locales.BinEmptyButton(binName()),
+		func() {
 			a.bin.emptying = false
-		}
-	}
+			a.purgeFromBin((*core.Core).EmptyBin, locales.BinEmptied(binName()))
+		},
+		func() {
+			a.bin.emptying = false
+		},
+	)
 }
 
 // purgeFromBin deletes for good off the main thread, as the whole bin may hold many pages and files. The bin shows anew
@@ -304,6 +402,9 @@ func (a *App) purgeFromBin(purge func(*core.Core) error, done string) {
 			a.toast(locales.SidebarCouldNotDelete(err.Error()))
 		} else {
 			a.toast(done)
+		}
+		if a.revSig != nil {
+			a.touch()
 		}
 	})
 }

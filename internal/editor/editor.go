@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -33,17 +34,17 @@ type Trigger struct {
 type Host interface {
 	PageTitle(id string) string
 	OpenPage(id string)
-	Image(c *ui.Context, n *doc.Node) (pic ui.ImageSource, video *ui.VideoPlayer, failed bool)
-	Embed(c *ui.Context, n *doc.Node, width float32)
-	Video(c *ui.Context, n *doc.Node, width float32)
-	Card(c *ui.Context, n *doc.Node)
-	FactCard(c *ui.Context, n *doc.Node, width float32)
-	Map(c *ui.Context, n *doc.Node, width float32)
-	File(c *ui.Context, n *doc.Node, width float32)
-	Recording(c *ui.Context, n *doc.Node)
+	Image(n *doc.Node) (pic ui.ImageSource, video *ui.VideoPlayer, failed bool)
+	Embed(n *doc.Node, width float32)
+	Video(n *doc.Node, width float32)
+	Card(n *doc.Node)
+	FactCard(n *doc.Node, width float32)
+	Map(n *doc.Node, width float32)
+	File(n *doc.Node, width float32)
+	Recording(n *doc.Node)
 	CommentCount(blockID string) int
 	OpenComments(blockID string)
-	CommentPreview(c *ui.Context, blockID string)
+	CommentPreview(blockID string)
 	SlashItems(query string) []MenuItem
 	MentionItems(query string) []MenuItem
 	Pick(t Trigger, item MenuItem)
@@ -51,7 +52,7 @@ type Host interface {
 	AskAgent(blockID, quote string)
 	EditBlock(blockID string)
 	VideoMenu(m *ui.Menu, n *doc.Node)
-	FileMenu(c *ui.Context, m *ui.Menu, n *doc.Node)
+	FileMenu(m *ui.Menu, n *doc.Node)
 	OpenBlock(pageID, blockID string, at int)
 	BlockLink(blockID string) string
 	FollowVideoLink(link string, done func(video string))
@@ -63,6 +64,10 @@ type snapshot struct {
 	focus   Pos
 	after   *doc.Content
 	size    int
+}
+
+type blockItem struct {
+	id, typ string
 }
 
 type Editor struct {
@@ -133,35 +138,80 @@ type Editor struct {
 	cellMove                     int
 	cellText, cellFor, cellSaved string
 
-	hid       map[string]bool
-	hidAt     uint64
-	order     map[string]int
-	depths    map[string]int
-	building  bool
-	gen       uint64
-	shaped    shaped
-	menuBlock string
-	menuAt    Pos
-	bar       ui.Handle
-	colorOpen bool
-	dueOpen   string
-	dues      map[string]*dueDraft
-	chips     map[string]ui.Rect
-	peek      string
-	peekOver  bool
-	peekLeft  time.Time
-	peekShut  string
+	hid         map[string]bool
+	hidAt       uint64
+	order       map[string]int
+	depths      map[string]int
+	numbers     map[string]int
+	building    bool
+	gen         uint64
+	shaped      shaped
+	menuBlock   string
+	menuAt      Pos
+	menuPressed bool
+	barEl       ui.Element
+	dueOpen     string
+	dues        map[string]*dueDraft
+	chips       map[string]ui.Rect
+	peekOver    bool
+	peekShut    string
 
-	handle   ui.Handle
-	services ui.Services
+	rootEl ui.Element
+	ctx    *ui.Context
+	els    map[string]*blockEls
+
+	revSig          *ui.Signal[uint64]
+	overlayBlockSig *ui.Signal[string]
+	overlaySig      *ui.Signal[uint64]
+	blocksSig       *ui.Signal[[]blockItem]
+	focusSig        *ui.Signal[bool]
+	linkOpenSig     *ui.Signal[bool]
+	linkDraftSig    *ui.Signal[string]
+	colorOpenSig    *ui.Signal[bool]
+	triggerSig      *ui.Signal[uint64]
+	cellEditSig     *ui.Signal[string]
+	cellTextSig     *ui.Signal[string]
+	dueOpenSig      *ui.Signal[string]
+	peekSig         *ui.Signal[string]
+	copiedSig       *ui.Signal[string]
+	plainCopiedSig  *ui.Signal[bool]
+	revealSig       *ui.Signal[uint64]
+	dirtyBlocks     map[string]bool
+
+	peekCancel        func()
+	copiedCancel      func()
+	plainCopiedCancel func()
 }
 
 func New(content *doc.Content, host Host) *Editor {
-	e := &Editor{Content: content, Host: host, Size: 17,
-		layouts: map[string]*blockLayout{}, looks: map[string]*look{}, rel: map[string]ui.Rect{}, laid: map[string]ui.Rect{}, chips: map[string]ui.Rect{}, width: 680}
+	e := &Editor{
+		Content: content, Host: host, Size: 17,
+		layouts: map[string]*blockLayout{}, looks: map[string]*look{},
+		rel: map[string]ui.Rect{}, laid: map[string]ui.Rect{},
+		chips: map[string]ui.Rect{}, numbers: map[string]int{},
+		dirtyBlocks: map[string]bool{}, width: 680,
+		revSig:          ui.NewSignal(uint64(0)),
+		overlayBlockSig: ui.NewSignal(""),
+		overlaySig:      ui.NewSignal(uint64(0)),
+		blocksSig:       ui.NewSignalFunc([]blockItem(nil), slices.Equal),
+		focusSig:        ui.NewSignal(false),
+		linkOpenSig:     ui.NewSignal(false),
+		linkDraftSig:    ui.NewSignal(""),
+		colorOpenSig:    ui.NewSignal(false),
+		triggerSig:      ui.NewSignal(uint64(0)),
+		cellEditSig:     ui.NewSignal(""),
+		cellTextSig:     ui.NewSignal(""),
+		dueOpenSig:      ui.NewSignal(""),
+		peekSig:         ui.NewSignal(""),
+		copiedSig:       ui.NewSignal(""),
+		plainCopiedSig:  ui.NewSignal(false),
+		revealSig:       ui.NewSignal(uint64(0)),
+	}
 	refill(content)
 	first := e.units()[0]
 	e.anchor, e.focus = Pos{first.ID, 0}, Pos{first.ID, 0}
+	e.syncBlocks()
+	e.syncOverlay()
 	return e
 }
 
@@ -173,13 +223,214 @@ func refill(c *doc.Content) {
 	}
 }
 
-func (e *Editor) Focus() { e.handle.Focus() }
+func (e *Editor) Focus() { e.rootEl.Focus() }
 
 func (e *Editor) Focused() bool { return e.focused }
 
 func (e *Editor) SetWidth(w float32) {
-	if w > 0 {
+	if w > 0 && w != e.width {
 		e.width = w
+		e.notify()
+	}
+}
+
+// Refresh notifies the editor's reactive views after external fields (such as
+// Size, ReadOnly, Tinted, or host state) change.
+func (e *Editor) Refresh() {
+	e.notify()
+}
+
+func (e *Editor) now() time.Time {
+	if e.ctx != nil {
+		return e.ctx.Now()
+	}
+	return time.Now()
+}
+
+func (e *Editor) writeClipboard(s string) {
+	if e.ctx != nil {
+		e.ctx.WriteClipboard(s)
+	}
+}
+
+func (e *Editor) writeClipboardData(d transfer.Data) {
+	if e.ctx != nil {
+		e.ctx.Clipboard().SetData(d)
+	}
+}
+
+func (e *Editor) readClipboardData(formats ...transfer.Format) transfer.Data {
+	if e.ctx == nil {
+		return transfer.Data{}
+	}
+	return e.ctx.Clipboard().Data(formats...)
+}
+
+func (e *Editor) openURL(u string) {
+	if e.ctx != nil {
+		e.ctx.OpenURL(u)
+	}
+}
+
+func (e *Editor) viewNode(id string) *doc.Node {
+	if s := &e.shaped; s.nodes != nil && s.at == e.gen {
+		return s.nodes[id]
+	}
+	return e.node(id)
+}
+
+func (e *Editor) trackBlock(id string) {
+	if e.revSig != nil {
+		e.revSig.Get()
+	}
+	if b := e.els[id]; b != nil && b.rev != nil {
+		b.rev.Get()
+	}
+}
+
+func (e *Editor) touchBlock(id string) {
+	if b := e.els[id]; b != nil && b.rev != nil {
+		b.rev.Set(b.rev.Peek() + 1)
+	}
+}
+
+func (e *Editor) touchRange(a, b Pos) {
+	if a.ID == "" && b.ID == "" {
+		return
+	}
+	if a.ID == b.ID {
+		e.touchBlock(a.ID)
+		return
+	}
+	if s := &e.shaped; s.order == nil || s.at != e.gen {
+		e.reshape()
+	}
+	ia, okA := e.shaped.order[a.ID]
+	ib, okB := e.shaped.order[b.ID]
+	if !okA || !okB {
+		e.touchBlock(a.ID)
+		e.touchBlock(b.ID)
+		return
+	}
+	if ia > ib {
+		ia, ib = ib, ia
+	}
+	for _, en := range e.shaped.entries {
+		if idx, ok := e.shaped.order[en.id]; ok && idx >= ia && idx <= ib {
+			e.touchBlock(en.id)
+		}
+	}
+}
+
+func (e *Editor) syncOverlay() {
+	if e.overlayBlockSig != nil {
+		e.overlayBlockSig.Set(e.overlayAt().ID)
+	}
+	if e.overlaySig != nil {
+		e.overlaySig.Set(e.overlaySig.Peek() + 1)
+	}
+}
+
+func (e *Editor) notify() {
+	clear(e.dirtyBlocks)
+	e.syncBlocks()
+	e.syncOverlay()
+	if e.revSig != nil {
+		e.revSig.Set(e.revSig.Peek() + 1)
+	}
+	if e.reveal != "" && e.revealSig != nil {
+		e.revealSig.Set(e.revealSig.Peek() + 1)
+	}
+}
+
+func (e *Editor) notifyLocal() {
+	if e.syncBlocks() {
+		clear(e.dirtyBlocks)
+		e.syncOverlay()
+		if e.revSig != nil {
+			e.revSig.Set(e.revSig.Peek() + 1)
+		}
+	} else {
+		for id := range e.dirtyBlocks {
+			e.touchBlock(id)
+		}
+		clear(e.dirtyBlocks)
+		e.touchRange(e.anchor, e.focus)
+		e.syncOverlay()
+	}
+	if e.reveal != "" && e.revealSig != nil {
+		e.revealSig.Set(e.revealSig.Peek() + 1)
+	}
+}
+
+func (e *Editor) setTrigger(t *Trigger) {
+	e.trigger = t
+	if e.triggerSig != nil {
+		e.triggerSig.Set(e.triggerSig.Peek() + 1)
+	}
+	e.syncOverlay()
+}
+
+func (e *Editor) setLinkOpen(open bool, draft string) {
+	e.linkOpen = open
+	if open {
+		e.linkDraft = draft
+		if e.linkDraftSig != nil {
+			e.linkDraftSig.Set(draft)
+		}
+	}
+	if e.linkOpenSig != nil {
+		e.linkOpenSig.Set(open)
+	}
+	e.syncOverlay()
+}
+
+func (e *Editor) setCellEdit(id string) {
+	e.cellEdit = id
+	if e.cellEditSig != nil {
+		e.cellEditSig.Set(id)
+	}
+}
+
+func (e *Editor) markCopied(id string) {
+	e.copied = id
+	e.copiedAt = e.now()
+	if e.copiedCancel != nil {
+		e.copiedCancel()
+		e.copiedCancel = nil
+	}
+	if e.copiedSig != nil {
+		e.copiedSig.Set(id)
+	}
+	if e.ctx != nil && id != "" {
+		e.copiedCancel = e.ctx.After(1500*time.Millisecond, func() {
+			e.copiedCancel = nil
+			if e.copied == id {
+				e.copied = ""
+				if e.copiedSig != nil {
+					e.copiedSig.Set("")
+				}
+			}
+		})
+	}
+}
+
+func (e *Editor) markPlainCopied() {
+	e.plainCopiedAt = e.now()
+	if e.plainCopiedCancel != nil {
+		e.plainCopiedCancel()
+		e.plainCopiedCancel = nil
+	}
+	if e.plainCopiedSig != nil {
+		e.plainCopiedSig.Set(true)
+	}
+	if e.ctx != nil {
+		e.plainCopiedCancel = e.ctx.After(1500*time.Millisecond, func() {
+			e.plainCopiedCancel = nil
+			if e.plainCopiedSig != nil {
+				e.plainCopiedSig.Set(false)
+			}
+		})
 	}
 }
 
@@ -221,6 +472,33 @@ func unitOrder(units []*doc.Node) map[string]int {
 		order[n.ID] = i
 	}
 	return order
+}
+
+// viewing runs fn, a binding or a Draw callback, with the order and the
+// depths of the blocks the view last shaped: the document changes only in
+// handlers, each ending with changed (syncBlocks), so between them they are
+// the document's.
+func (e *Editor) viewing(fn func()) {
+	if e.order != nil {
+		fn()
+		return
+	}
+	if s := &e.shaped; s.order == nil || s.at != e.gen {
+		e.reshape()
+	}
+	e.order, e.depths = e.shaped.order, e.shaped.depths
+	defer func() { e.order, e.depths = nil, nil }()
+	fn()
+}
+
+// viewDepth is a block's depth, for bindings (viewing).
+func (e *Editor) viewDepth(id string) int {
+	if s := &e.shaped; s.depths != nil && s.at == e.gen {
+		if d, ok := s.depths[id]; ok {
+			return d
+		}
+	}
+	return e.depth(id)
 }
 
 func (e *Editor) indexed(fn func()) {
@@ -281,8 +559,14 @@ func (e *Editor) place(id string, r ui.Rect) {
 }
 
 func (e *Editor) box(id string) (ui.Rect, bool) {
+	if b := e.els[id]; b != nil && b.box.Valid() {
+		if r := b.box.Bounds(); r.W > 0 || r.H > 0 {
+			return r, true
+		}
+	}
 	r, ok := e.rel[id]
-	return ui.Rect{X: e.root.X + r.X, Y: e.root.Y + r.Y, W: r.W, H: r.H}, ok
+	root := e.rootRect()
+	return ui.Rect{X: root.X + r.X, Y: root.Y + r.Y, W: r.W, H: r.H}, ok
 }
 
 func (e *Editor) FocusBlock() string { return e.focus.ID }
@@ -311,14 +595,17 @@ func (e *Editor) setSelection(anchor, focus Pos) {
 		e.marked, e.markStep = false, false
 		e.changed()
 	}
+	oldA, oldF := e.anchor, e.focus
 	e.anchor, e.focus = e.clampRange(anchor, focus)
 	e.affinity = ui.TextDownstream
 	e.hasTyping = false
 	e.hasDesired = false
-	e.blink = time.Now()
+	e.blink = e.now()
 	e.reveal = e.focus.ID
 	e.updateTrigger()
 	e.selected()
+	e.touchRange(oldA, oldF)
+	e.notifyLocal()
 }
 
 func (e *Editor) selected() {
@@ -588,11 +875,31 @@ func (e *Editor) changed() {
 	} else {
 		e.order = nil
 	}
-	e.blink = time.Now()
+	e.blink = e.now()
 	if e.OnChange != nil {
 		e.OnChange()
 	}
-	e.services.Invalidate()
+	if len(e.dirtyBlocks) > 0 {
+		e.notifyLocal()
+	} else {
+		e.notify()
+	}
+}
+
+func (e *Editor) changedCell(tableID string) {
+	e.gen++
+	if e.shaped.nodes != nil {
+		e.shaped.at = e.gen
+		e.hidAt = e.gen
+	}
+	e.order = nil
+	e.blink = e.now()
+	delete(e.layouts, tableID)
+	delete(e.dirtyBlocks, tableID)
+	if e.OnChange != nil {
+		e.OnChange()
+	}
+	e.touchBlock(tableID)
 }
 
 func (e *Editor) Doc() *doc.Content {
@@ -625,7 +932,7 @@ func (e *Editor) Replace(c *doc.Content) {
 	refill(e.Content)
 	e.keepSelection(was)
 	e.putBack(l)
-	e.services.Invalidate()
+	e.notify()
 }
 
 func (e *Editor) ApplyOps(ops []doc.Op) error {
@@ -755,12 +1062,18 @@ func (e *Editor) RemoveTrigger(t Trigger) {
 	end := min(t.Off+1+utf8.RuneCountInString(t.Query), textLen(n))
 	n.SetDelta(n.Delta().Delete(t.Off, end))
 	e.invalidate(t.ID)
-	e.trigger = nil
+	e.setTrigger(nil)
 	e.Select(Pos{t.ID, t.Off}, Pos{t.ID, t.Off})
 	e.changed()
 }
 
-func (e *Editor) invalidate(id string) { delete(e.layouts, id) }
+func (e *Editor) invalidate(id string) {
+	delete(e.layouts, id)
+	if e.dirtyBlocks == nil {
+		e.dirtyBlocks = map[string]bool{}
+	}
+	e.dirtyBlocks[id] = true
+}
 
 func (e *Editor) updateTrigger() {
 	if e.trigger == nil {
@@ -769,22 +1082,23 @@ func (e *Editor) updateTrigger() {
 	t := e.trigger
 	n := e.node(t.ID)
 	if n == nil || !e.Collapsed() || e.focus.ID != t.ID || e.focus.Off <= t.Off {
-		e.trigger = nil
+		e.setTrigger(nil)
 		return
 	}
 	runes := []rune(n.Delta().Plain())
 	if t.Off >= len(runes) || shortcut.MenuKind(runes[t.Off]) != t.Kind {
-		e.trigger = nil
+		e.setTrigger(nil)
 		return
 	}
 	q := string(runes[t.Off+1 : min(e.focus.Off, len(runes))])
 	first, _ := utf8.DecodeRuneInString(q)
 	if q != "" && unicode.IsSpace(first) || utf8.RuneCountInString(q) > 40 || (t.Kind == '@' && len(q) > 0 && q[len(q)-1] == ' ' && utf8.RuneCountInString(q) > 24) {
-		e.trigger = nil
+		e.setTrigger(nil)
 		return
 	}
 	if q != t.Query {
 		t.Query = q
 		e.menuIndex = 0
+		e.setTrigger(t)
 	}
 }

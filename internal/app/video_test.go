@@ -36,11 +36,11 @@ func TestVideoNotes(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	ed := a.page.editor
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(t, func() {
 		if n := ed.Content.Find("v1"); n != nil {
-			a.videoNotes(c, n, true)
+			a.videoNotes(n, true)
 		}
-		a.dialogs.view(c, a)
+		a.dialogs.view(a)
 	}, 700, 600)
 	tt.Frame()
 	for _, want := range []string{"A talk on caching, see ", "2:05", "0:00", "Part A", "1:30", "Part B", locales.RecShowAll(doc.FoldedLines + 4)} {
@@ -146,7 +146,7 @@ func TestFileNotes(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	ed := a.page.editor
-	tt := ui.NewTester(func(c *ui.Context) { a.fileBlock(c, ed.Content.Find("f1"), 600) }, 700, 600)
+	tt := newTester(t, func() { a.fileBlock(ed.Content.Find("f1"), 600) }, 700, 600)
 	tt.Frame()
 	for _, want := range []string{"call.m4a", "0:05", "Hello", "1:30", "Bye"} {
 		if !tt.HasText(want) {
@@ -186,10 +186,14 @@ func TestPreviewFile(t *testing.T) {
 		return f
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) {
-		if a.preview != nil {
-			a.previewView(c)
-		}
+	tt := newTester(t, func() {
+		a.mountUI()
+		ui.Show(func() bool {
+			a.track()
+			return a.preview != nil
+		}, func() {
+			a.previewView()
+		})
 	}, 800, 600)
 	a.previewFile(file("people.csv", "name,age\nAda,36\n"))
 	if a.preview == nil || a.preview.kind != doc.FileTable || len(a.preview.rows) != 2 {
@@ -257,12 +261,12 @@ func TestTranscribeFileIntoNotes(t *testing.T) {
 	a.openPage(p.ID)
 	a.rec.SetEngine(wordsEngine{})
 	a.settings.Stt.Provider = recording.OnDevice
-	done := make(chan struct{}, 1)
-	a.rec.Attach(nil, func(fn func()) { fn(); done <- struct{}{} })
+	updates := make(chan func(), 1)
+	a.rec.Attach(nil, func(fn func()) { updates <- fn })
 	ed := a.page.editor
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Text(c, "block").PopoverMenu(func(m *ui.Menu) { a.fileMenu(c, m, ed.Content.Find("f1")) })
-		a.replaceNotesAlert(c)
+	tt := newTester(t, func() {
+		ui.Text("block").PopoverMenu(func(m *ui.Menu) { a.fileMenu(m, ed.Content.Find("f1")) })
+		a.replaceNotesAlert()
 	}, 700, 600)
 	tt.Frame()
 	if err := tt.RightClick("block"); err != nil {
@@ -273,7 +277,8 @@ func TestTranscribeFileIntoNotes(t *testing.T) {
 		t.Fatalf("%v; shown %q", err, tt.Texts())
 	}
 	select {
-	case <-done:
+	case fn := <-updates:
+		fn()
 	case <-time.After(5 * time.Second):
 		t.Fatal("no transcript")
 	}
@@ -286,6 +291,7 @@ func TestTranscribeFileIntoNotes(t *testing.T) {
 	}
 	ed.Redo()
 	a.fileToTranscribe = "f1"
+	a.touch()
 	tt.Frame()
 	if !tt.HasText(locales.RecReplaceNotesTitle()) {
 		t.Errorf("not asked: %q", tt.Texts())
@@ -305,11 +311,13 @@ func TestHideSpeakers(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	ed := a.page.editor
-	show := "f1"
-	tt := ui.NewTester(func(c *ui.Context) {
-		n := ed.Content.Find(show)
-		a.videoNotes(c, n, false)
-		ui.Text(c, "block").PopoverMenu(func(m *ui.Menu) { a.fileMenu(c, m, n) })
+	show := ui.NewSignal("f1")
+	tt := newTester(t, func() {
+		ui.DynamicOn(show.Get, func(id string) {
+			n := ed.Content.Find(id)
+			a.videoNotes(n, false)
+			ui.Text("block").PopoverMenu(func(m *ui.Menu) { a.fileMenu(m, n) })
+		})
 	}, 700, 400)
 	menu := func() {
 		t.Helper()
@@ -346,7 +354,7 @@ func TestHideSpeakers(t *testing.T) {
 	if !ed.Content.Find("f1").Bool(doc.SpeakersHidden) {
 		t.Error("undo didn't bring the choice back")
 	}
-	show = "f2"
+	show.Set("f2")
 	menu()
 	if tt.HasText(locales.CardHideSpeakers()) {
 		t.Error("offered with no speakers to hide")
@@ -377,9 +385,9 @@ func TestSpeakersFromALine(t *testing.T) {
 	a.openPage(p.ID)
 	ed := a.page.editor
 	notes := func() string { return ed.Content.Find("f1").Str("notes") }
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.videoNotes(c, ed.Content.Find("f1"), false)
-		a.dialogs.view(c, a)
+	tt := newTester(t, func() {
+		a.videoNotes(ed.Content.Find("f1"), false)
+		a.dialogs.view(a)
 	}, 700, 500)
 	tt.Frame()
 	if err := tt.RightClick("Goodbye"); err != nil {
@@ -450,8 +458,8 @@ func TestFileTranscriptMenu(t *testing.T) {
 	a.openPage(p.ID)
 	ed := a.page.editor
 	show := "f1"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Text(c, "block").PopoverMenu(func(m *ui.Menu) { a.fileMenu(c, m, ed.Content.Find(show)) })
+	tt := newTester(t, func() {
+		ui.Text("block").PopoverMenu(func(m *ui.Menu) { a.fileMenu(m, ed.Content.Find(show)) })
 	}, 700, 400)
 	menu := func() {
 		t.Helper()
@@ -571,7 +579,7 @@ func TestPlaySpeed(t *testing.T) {
 	if a.speed() != 1.5 {
 		t.Errorf("read back %v", a.speed())
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.playerBar(c, 0, time.Minute, func(time.Duration) {}) }, 700, 300)
+	tt := newTester(t, func() { a.playerBar(0, time.Minute, func(time.Duration) {}) }, 700, 300)
 	tt.Frame()
 	if err := tt.Click("1.5×"); err != nil {
 		t.Fatalf("%v; shown %q", err, tt.Texts())
@@ -619,8 +627,12 @@ func TestAudioCard(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	ed := a.page.editor
-	show := "f1"
-	tt := ui.NewTester(func(c *ui.Context) { a.fileBlock(c, ed.Content.Find(show), 600) }, 700, 400)
+	show := ui.NewSignal("f1")
+	tt := newTester(t, func() {
+		ui.DynamicOn(show.Get, func(id string) {
+			a.fileBlock(ed.Content.Find(id), 600)
+		})
+	}, 700, 400)
 	tt.Frame()
 	for _, want := range []string{"call.m4a", webpage.FileDetail("call.m4a", f.SizeBytes), "Speaker 1", "Hello"} {
 		if !tt.HasText(want) {
@@ -628,16 +640,18 @@ func TestAudioCard(t *testing.T) {
 		}
 	}
 	a.rec.TranscribingFiles = map[string]string{"f1": p.ID}
+	a.touch()
 	tt.Frame()
 	if !tt.HasText(locales.RecTranscribing()) {
 		t.Errorf("transcribing, it shows %q", tt.Texts())
 	}
 	a.fileFailed = map[string]bool{"f1": true}
+	a.touch()
 	tt.Frame()
 	if !tt.HasText(locales.CardCannotPlay()) {
 		t.Errorf("unplayable, it shows %q", tt.Texts())
 	}
-	show = "f2"
+	show.Set("f2")
 	tt.Frame()
 	if !tt.HasText("Speaker 1: Hello") {
 		t.Errorf("video notes show %q", tt.Texts())
@@ -659,13 +673,14 @@ func TestRollingLines(t *testing.T) {
 	a.reloadAll()
 	a.openPage(p.ID)
 	ed := a.page.editor
-	tt := ui.NewTester(func(c *ui.Context) { a.videoNotes(c, ed.Content.Find("f1"), false) }, 700, 500)
+	tt := newTester(t, func() { a.videoNotes(ed.Content.Find("f1"), false) }, 700, 500)
 	tt.Frame()
 	if !tt.HasText("Line A") || tt.HasText("Line T") {
 		t.Fatalf("at first it shows %q", tt.Texts())
 	}
 	a.now = nowPlaying{block: "f1"}
 	a.fileNow, a.fileNowAt = fileStatus{at: 120, length: 200, paused: true}, time.Now()
+	a.touch()
 	tt.Frame()
 	if tt.HasText("Line A") || !tt.HasText("Line L") || !tt.HasText("Line M") {
 		t.Errorf("at 2:00 it shows %q", tt.Texts())
@@ -674,11 +689,13 @@ func TestRollingLines(t *testing.T) {
 		t.Error("following opened the transcript")
 	}
 	a.fileNow.at = 190
+	a.touch()
 	tt.Frame()
 	if !tt.HasText("Line T") {
 		t.Errorf("at the end it shows %q", tt.Texts())
 	}
 	a.notesOpen = map[string]bool{"f1": true}
+	a.touch()
 	tt.Frame()
 	if !tt.HasText("Line A") || !tt.HasText("Line T") {
 		t.Errorf("opened, it shows %q", tt.Texts())

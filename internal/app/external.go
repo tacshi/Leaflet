@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/mcp"
@@ -41,131 +42,191 @@ type externalState struct {
 	command       commandUI
 }
 
-func (a *App) externalSettings(c *ui.Context) {
-	pal := theme.Of(c)
-	heading(c, locales.SettingsSectionExternal(), locales.ExternalDesc())
+func (a *App) externalSettings() {
+	a.mountUI()
+	heading(locales.SettingsSectionExternal(), locales.ExternalDesc())
 	if !a.external.checking && time.Since(a.external.checked) > 3*time.Second {
 		a.checkAgents()
 	}
-	exe, dir, moved := a.external.exe, a.st.Dir, a.external.moved
-	if moved {
-		notice(c, "warn", "triangle-alert", locales.ExternalMoveFirst(), nil)
-	}
-	var found []agentStatus
-	for _, s := range a.external.agents {
-		if s.installed {
-			found = append(found, s)
-		}
-	}
-	switch {
-	case a.external.checked.IsZero():
-		ui.Text(c, locales.ExternalLooking()).FontSize(13).TextColor(pal.TextMuted)
-	case len(found) == 0:
-		ui.Text(c, locales.ExternalNoneFound()).FontSize(13).TextColor(pal.TextMuted)
-	default:
-		card(c, "agents", func() {
-			for i, s := range found {
-				a.agentRow(c, s, exe, dir, moved, i == 0)
+	ui.Show(func() bool {
+		a.track()
+		return a.external.moved
+	}, func() {
+		notice("warn", "triangle-alert", locales.ExternalMoveFirst(), nil)
+	})
+	ui.Dynamic(func() {
+		a.track()
+		var found []agentStatus
+		for _, s := range a.external.agents {
+			if s.installed {
+				found = append(found, s)
 			}
-		})
-	}
-	card(c, "live-edits", func() {
-		settingRow(c, "live", locales.ExternalLiveEdits(), locales.ExternalLiveEditsDesc(), true, func() {
-			if ui.Switch(c.Key("live"), &a.settings.LiveAgentEdits).Label(locales.ExternalLiveEdits()).Changed() {
+		}
+		switch {
+		case a.external.checked.IsZero():
+			ui.Text(locales.ExternalLooking()).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+		case len(found) == 0:
+			ui.Text(locales.ExternalNoneFound()).Style(style.FontSize(13), style.TextColor(theme.C.TextMuted))
+		default:
+			exe, dir, moved := a.external.exe, a.st.Dir, a.external.moved
+			card("agents", func() {
+				for i, s := range found {
+					a.agentRow(s, exe, dir, moved, i == 0)
+				}
+			})
+		}
+	})
+	card("live-edits", func() {
+		settingRow("live", locales.ExternalLiveEdits(), locales.ExternalLiveEditsDesc(), true, func() {
+			toggleSwitch("live", locales.ExternalLiveEdits(), &a.settings.LiveAgentEdits, func(on bool) {
 				a.saveSettings()
-				if !a.settings.LiveAgentEdits {
+				if !on {
 					a.hideWatch()
 				}
-			}
+			})
 		})
 	})
-	ui.Collapsible(c.Key("by-hand"), locales.ExternalByHand(), &a.external.byHand, func() {
-		a.setupByHand(c, exe, dir)
-	})
-	a.commandSettings(c, exe, moved)
+	byHandSig := bindPtr(a, &a.external.byHand)
+	ui.Collapsible(locales.ExternalByHand(), byHandSig, func() {
+		a.setupByHand()
+	}).Key("by-hand")
+
+	a.commandSettings(a.external.exe, a.external.moved)
 }
 
-func (a *App) agentRow(c *ui.Context, s agentStatus, exe, dir string, moved, first bool) {
-	pal := theme.Of(c)
+func (a *App) agentRow(s agentStatus, exe, dir string, moved, first bool) {
+	a.mountUI()
 	id := s.app.id
-	icon, text, color := "", locales.ExternalNotConnected(), pal.TextMuted
-	switch {
-	case s.entry == nil && a.external.waiting == id:
-		icon, text = "clock", locales.ExternalFinishIn(s.app.label)
-	case s.entry == nil:
-	case !s.current(exe, dir):
-		icon, text, color = "circle-alert", locales.ExternalNotSetUp(), pal.WarnText
-	case !s.seen.IsZero():
-		icon, text, color = "check", locales.ExternalLastUsed(humanTime(s.seen)), pal.OkText
-	case !s.connected.IsZero():
-		icon, text, color = "check", locales.ExternalConnected(), pal.OkText
-	case id == "chatgpt":
-		icon, text, color = "rotate-cw", locales.ExternalAddedChatGPT(), pal.WarnText
-	default:
-		icon, text, color = "rotate-cw", locales.ExternalAdded(s.app.label), pal.WarnText
+	statusInfo := func() (icon, text string, color style.Color) {
+		a.track()
+		pal := theme.Of()
+		icon, text, color = "", locales.ExternalNotConnected(), pal.TextMuted
+		switch {
+		case s.entry == nil && a.external.waiting == id:
+			icon, text = "clock", locales.ExternalFinishIn(s.app.label)
+		case s.entry == nil:
+		case !s.current(exe, dir):
+			icon, text, color = "circle-alert", locales.ExternalNotSetUp(), pal.WarnText
+		case !s.seen.IsZero():
+			icon, text, color = "check", locales.ExternalLastUsed(humanTime(s.seen)), pal.OkText
+		case !s.connected.IsZero():
+			icon, text, color = "check", locales.ExternalConnected(), pal.OkText
+		case id == "chatgpt":
+			icon, text, color = "rotate-cw", locales.ExternalAddedChatGPT(), pal.WarnText
+		default:
+			icon, text, color = "rotate-cw", locales.ExternalAdded(s.app.label), pal.WarnText
+		}
+		return icon, text, color
 	}
-	row := ui.Row(c.Key(id)).Padding(12, 16).Gap(16).AlignItems(ui.Center).FillWidth()
+	row := ui.Row().Key(id).Style(style.Padding(12, 16), style.Gap(16), style.Align(style.Center), style.Width(style.Fill))
 	if !first {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(pal.Divider)
+		row.Style(style.BorderWidth(1, 0, 0, 0), style.BorderColor(theme.C.Divider))
 	}
 	row.Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, s.app.label).FontSize(14).FontWeight(500).TextColor(pal.Text)
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				if icon != "" {
-					ui.Icon(c, theme.Icon(icon)).FontSize(13).TextColor(color)
-				}
-				ui.Text(c, text).FontSize(12).TextColor(color)
+		ui.Column().Style(style.Grow(1), style.Gap(3)).Children(func() {
+			ui.Text(s.app.label).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(theme.C.Text))
+			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+				ui.DynamicOn(func() string {
+					ic, _, _ := statusInfo()
+					return ic
+				}, func(ic string) {
+					if ic != "" {
+						ui.Icon(theme.Icon(ic)).Style(style.FontSize(13), style.TextColor(func() style.Color {
+							_, _, c := statusInfo()
+							return c
+						}))
+					}
+				})
+				ui.Text(func() string {
+					_, txt, _ := statusInfo()
+					return txt
+				}).Style(style.FontSize(12), style.TextColor(func() style.Color {
+					_, _, c := statusInfo()
+					return c
+				}))
 			})
 		})
-		switch {
-		case a.external.busy == id:
-			label := locales.ExternalConnecting()
-			if a.external.disconnecting {
-				label = locales.ExternalDisconnecting()
-			}
-			ui.Button(c.Key("busy"), "").Label(label).Disabled(true).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c).Size(13, 13)
-					ui.Text(c, label).SingleLine()
-				})
-			})
-		case s.entry != nil && s.current(exe, dir):
-			if button(c, "disconnect", "", locales.ExternalDisconnect()).Disabled(a.external.busy != "").Clicked() {
-				a.disconnectAgent(s)
-			}
-		default:
-			label := locales.ExternalConnect()
-			if s.entry != nil {
-				label = locales.ExternalUpdate()
-			}
-			if primary(c, "connect", "", label).Disabled(moved || a.external.busy != "").Clicked() {
-				a.connectAgent(s, exe, dir)
-			}
+		type actionKey struct {
+			thisBusy, disconnecting, anyBusy bool
 		}
+		ui.DynamicOn(func() actionKey {
+			a.track()
+			return actionKey{
+				thisBusy:      a.external.busy == id,
+				disconnecting: a.external.disconnecting,
+				anyBusy:       a.external.busy != "",
+			}
+		}, func(k actionKey) {
+			switch {
+			case k.thisBusy:
+				lbl := locales.ExternalConnecting()
+				if k.disconnecting {
+					lbl = locales.ExternalDisconnecting()
+				}
+				ui.Button("").Key("busy").Label(lbl).Disabled(true).Children(func() {
+					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Spinner().Style(style.Width(13), style.Height(13))
+						ui.Text(lbl).Style(style.SingleLine(true))
+					})
+				})
+			case s.entry != nil && s.current(exe, dir):
+				button("disconnect", "", locales.ExternalDisconnect()).Disabled(k.anyBusy).OnClick(func() {
+					a.disconnectAgent(s)
+				})
+			default:
+				lbl := locales.ExternalConnect()
+				if s.entry != nil {
+					lbl = locales.ExternalUpdate()
+				}
+				primary("connect", "", lbl).Disabled(moved || k.anyBusy).OnClick(func() {
+					a.connectAgent(s, exe, dir)
+				})
+			}
+		})
 	})
 }
 
-func (a *App) setupByHand(c *ui.Context, exe, dir string) {
-	pal := theme.Of(c)
-	where, snippet := agentSetup(externalClients[a.external.client].id, exe, dir)
-	card(c, "connect", func() {
-		ui.Row(c).Padding(12, 16).FillWidth().Children(func() {
+func (a *App) setupByHand() {
+	c := ui.Current()
+	clientSig := bindPtr(a, &a.external.client)
+	snippetInfo := func() (where, snippet string) {
+		a.track()
+		idx := clientSig.Get()
+		if idx < 0 || idx >= len(externalClients) {
+			idx = 0
+		}
+		return agentSetup(externalClients[idx].id, a.external.exe, a.st.Dir)
+	}
+	card("connect", func() {
+		ui.Row().Style(style.Padding(12, 16), style.Width(style.Fill)).Children(func() {
 			labels := make([]string, len(externalClients))
 			for i, cl := range externalClients {
 				labels[i] = cmp.Or(cl.label, locales.ExternalClientOther())
 			}
-			ui.Segmented(c.Key("client"), &a.external.client, labels...)
+			ui.Segmented(clientSig, labels...).Key("client").Label(locales.ExternalByHand())
 		})
-		ui.Column(c).Padding(0, 16, 14).Gap(8).FillWidth().Children(func() {
-			ui.Text(c, where).FontSize(12).TextColor(pal.TextMuted)
-			ui.Row(c).FillWidth().Padding(8, 8, 8, 12).Gap(8).Radius(8).Border(1, pal.Divider).Background(pal.Ground).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, snippet).Font("monospace").FontSize(12).TextColor(pal.Text).Wrap().Selectable().Grow(1).MinWidth(0)
-				tools(c, func() {
-					if iconButton(c, "copy", "copy", locales.CommonCopy()).Clicked() {
+		ui.Column().Style(style.Padding(0, 16, 14), style.Gap(8), style.Width(style.Fill)).Children(func() {
+			ui.Text(func() string {
+				where, _ := snippetInfo()
+				return where
+			}).Style(style.FontSize(12), style.TextColor(theme.C.TextMuted))
+			ui.Row().Style(
+				style.Width(style.Fill), style.Padding(8, 8, 8, 12), style.Gap(8), style.Radius(8),
+				style.BorderWidth(1), style.BorderColor(theme.C.Divider), style.Background(theme.C.Ground), style.Align(style.Start),
+			).Children(func() {
+				ui.Text(func() string {
+					_, snippet := snippetInfo()
+					return snippet
+				}).Style(style.Font("monospace"), style.FontSize(12), style.TextColor(theme.C.Text), style.Grow(1), style.MinWidth(0)).Selectable()
+				tools(func() {
+					iconButton("copy", "copy", locales.CommonCopy()).OnClick(func() {
+						snippet := ui.Untrack(func() string {
+							_, s := snippetInfo()
+							return s
+						})
 						c.WriteClipboard(snippet)
 						c.Toast(locales.CommonCopied())
-					}
+					})
 				})
 			})
 		})
@@ -205,6 +266,9 @@ func (a *App) connectAgent(s agentStatus, exe, dir string) {
 			a.toast(locales.ExternalConnectFailed(s.app.label, err.Error()))
 			return
 		}
+		if a.revSig != nil {
+			a.touch()
+		}
 		if !again {
 			go a.awaitAgent(s.app.id)
 		}
@@ -221,6 +285,9 @@ func (a *App) disconnectAgent(s agentStatus) {
 
 func (a *App) changeAgent(s agentStatus, fn func() error, failed func(app, err string) string) {
 	a.external.busy = s.app.id
+	if a.revSig != nil {
+		a.touch()
+	}
 	go func() {
 		err := fn()
 		found := a.findAgents()

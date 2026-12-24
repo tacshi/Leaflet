@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/doc"
@@ -61,6 +62,9 @@ func (a *App) copyPage(failed func(error), work func() error, done func()) bool 
 			return
 		}
 		done()
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 	return true
 }
@@ -149,6 +153,9 @@ func (a *App) deletedStarters() map[string]bool {
 func (a *App) reloadTemplates() {
 	reread(&a.templates, a.st.Templates)
 	a.goneStarters = nil
+	if a.revSig != nil {
+		a.touch()
+	}
 }
 
 func (a *App) deleteTemplate(t templates.Choice) {
@@ -253,6 +260,9 @@ func (a *App) applyTemplate(t templates.Choice) bool {
 			a.saveTitle()
 		}
 		a.focusTitle(took)
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -268,6 +278,9 @@ func (a *App) insertTemplate(t templates.Choice) {
 	a.templateBlocks(t, ps.id, func() { a.insertTemplate(t) }, func(blocks []*doc.Node) {
 		a.page.editor.InsertBlocks(blocks...)
 		a.savePage()
+		if a.revSig != nil {
+			a.touch()
+		}
 	})
 }
 
@@ -301,37 +314,62 @@ func (a *App) defaultTemplateMenu(m *ui.Menu, label, place, current string, disa
 		a.toast(done)
 	}
 	m.Submenu(label, func(m *ui.Menu) {
-		if m.Item(locales.TemplateDefaultBlank()).Radio(current == "").Chosen() {
+		m.Item(locales.TemplateDefaultBlank()).Radio(current == "").OnClick(func() {
 			choose(nil)
-		}
+		})
 		m.Separator()
 		for _, t := range a.templateChoices() {
-			if m.Item(t.Title()).Radio(t.Page != nil && t.Page.ID == current).Chosen() {
-				choose(&t)
-			}
+			choice := t
+			m.Item(choice.Title()).Radio(choice.Page != nil && choice.Page.ID == current).OnClick(func() {
+				choose(&choice)
+			})
 		}
 	}).Disabled(disabled)
 }
 
-func templatePill(c *ui.Context) { accentBadge(c, locales.TemplatePill()) }
+func templatePill() { accentBadge(locales.TemplatePill()) }
 
-func (a *App) templateActions(c *ui.Context, row func(key, icon, label, hint string, fn func(), menu func(m *ui.Menu))) {
-	pal := theme.Of(c)
-	choices := a.templateChoices()
-	if len(choices) == 0 {
-		return
+type templateRowItem struct {
+	choice templates.Choice
+	key    string
+	icon   string
+	title  string
+	hint   string
+}
+
+func (a *App) templateActions(row func(key, icon, label, hint string, fn func(), menu func(m *ui.Menu))) {
+	a.mountUI()
+	itemsFn := func() []templateRowItem {
+		a.track()
+		choices := a.templateChoices()
+		out := make([]templateRowItem, len(choices))
+		for i, t := range choices {
+			out[i] = templateRowItem{
+				choice: t,
+				key:    t.Key(),
+				icon:   t.Icon(),
+				title:  t.Title(),
+				hint:   t.Hint(a.templateHint),
+			}
+		}
+		return out
 	}
-	ui.Text(c, locales.TemplateSectionTitle()).FontSize(12).FontWeight(600).TextColor(pal.TextMuted).Margin(10, 0, 4, 2)
-	for _, t := range choices {
-		row(t.Key(), t.Icon(), t.Title(), t.Hint(a.templateHint), func() { a.applyTemplate(t) }, func(m *ui.Menu) {
-			if m.Item(locales.TemplateEdit()).Chosen() {
-				a.editTemplate(t)
-			}
-			if m.Item(locales.TemplateDelete()).Danger().Chosen() {
-				a.deleteTemplate(t)
-			}
+	ui.Show(func() bool {
+		return len(itemsFn()) > 0
+	}, func() {
+		ui.Text(locales.TemplateSectionTitle()).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(theme.C.TextMuted), s.Margin(10, 0, 4, 2))
+		ui.For(itemsFn, func(it templateRowItem) string { return it.key }, func(it templateRowItem) {
+			t := it.choice
+			row(it.key, it.icon, it.title, it.hint, func() { a.applyTemplate(t) }, func(m *ui.Menu) {
+				m.Item(locales.TemplateEdit()).OnClick(func() {
+					a.editTemplate(t)
+				})
+				m.Item(locales.TemplateDelete()).Danger().OnClick(func() {
+					a.deleteTemplate(t)
+				})
+			})
 		})
-	}
+	})
 }
 
 // templateHint is a template's hint as made for its stamp: when the template
@@ -400,6 +438,9 @@ func (a *App) search(query string) {
 		if d.submitted && d.searchOpen {
 			d.submitted = false
 			a.submitSearch()
+		}
+		if a.revSig != nil {
+			a.touch()
 		}
 	})
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"leaflet/internal/agents"
@@ -123,7 +124,7 @@ func TestModelsFollowTheAddress(t *testing.T) {
 	}
 
 	a.form.baseURL = ""
-	tt := ui.NewTester(func(c *ui.Context) { a.providerDialog(c) }, 900, 700)
+	tt := newTester(t, func() { a.providerDialog() }, 900, 700)
 	tt.Frame()
 	if err := tt.Click(locales.SettingsBaseURL()); err != nil {
 		t.Fatalf("no address field in %v: %v", tt.Texts(), err)
@@ -139,7 +140,7 @@ func TestSwitchAccountWaitsForTheSignIn(t *testing.T) {
 	a := templatesApp(t)
 	a.openForm(providerForm{open: true, preset: "chatgpt", chatgpt: agents.NewChatGPT(agents.ChatGPTAccount{Email: "sam@example.com"}), signingIn: true})
 	gen := a.form.gen
-	tt := ui.NewTester(func(c *ui.Context) { a.chatgptRow(c) }, 600, 200)
+	tt := newTester(t, func() { a.chatgptRow() }, 600, 200)
 	tt.Frame()
 	if err := tt.Click(locales.SettingsSwitchAccount()); err != nil {
 		t.Fatal(err)
@@ -160,7 +161,7 @@ func TestChatGPTSignInStopsWithItsDialog(t *testing.T) {
 		t.Fatalf("stopped %d times as another dialog opened", stopped)
 	}
 	a.form.signingIn, a.form.stopSignIn = true, stop
-	tt := ui.NewTester(func(c *ui.Context) { a.modelsSettings(c) }, 900, 700)
+	tt := newTester(t, func() { a.modelsSettings() }, 900, 700)
 	tt.Frame()
 	if stopped != 1 {
 		t.Fatal("stopped while its dialog is open")
@@ -239,9 +240,9 @@ func TestRemoveProviderAsksFirst(t *testing.T) {
 		}
 	}
 	a.editProvider(&p)
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.providerDialog(c)
-		a.removeAlert(c)
+	tt := newTester(t, func() {
+		a.providerDialog()
+		a.removeAlert()
 	}, 900, 800)
 	answer("the key")
 	tt.Frame()
@@ -275,7 +276,7 @@ func TestSignInClosesSettings(t *testing.T) {
 
 func TestNameFieldFollowsTheAccount(t *testing.T) {
 	a := templatesApp(t)
-	tt := ui.NewTester(func(c *ui.Context) { a.accountSettings(c) }, 800, 900)
+	tt := newTester(t, func() { a.accountSettings() }, 800, 900)
 	tt.Frame()
 	if a.account.name != locales.CommonYou() {
 		t.Fatalf("field shows %q", a.account.name)
@@ -284,6 +285,7 @@ func TestNameFieldFollowsTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.session = a.st.Session()
+	a.touch()
 	tt.Frame()
 	tt.Frame()
 	if a.account.name != "Sam" || a.st.Session().DisplayName != "Sam" {
@@ -291,6 +293,7 @@ func TestNameFieldFollowsTheAccount(t *testing.T) {
 	}
 
 	a.account.name, a.account.nameEdited = "Sam Lee", true
+	a.touch()
 	tt.Frame()
 	if got := a.st.Session().DisplayName; got != "Sam Lee" || a.account.nameEdited {
 		t.Errorf("account's name %q, edited %v", got, a.account.nameEdited)
@@ -305,8 +308,8 @@ func TestDevicesThatFailToLoad(t *testing.T) {
 		t.Fatalf("error %q", a.account.devicesErr)
 	}
 	a.session.SignedIn = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.accountSettings(c)
+	tt := newTester(t, func() {
+		a.accountSettings()
 		a.keepName()
 	}, 800, 900)
 	tt.Frame()
@@ -345,7 +348,7 @@ func TestNoDefaultAgent(t *testing.T) {
 		}
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) { a.modelsSettings(c) }, 900, 800)
+	tt := newTester(t, func() { a.modelsSettings() }, 900, 800)
 	tt.Frame()
 	if tt.HasText("Default agent") {
 		t.Error("a default agent to pick")
@@ -395,18 +398,21 @@ func TestOfflineRunsALocalProvider(t *testing.T) {
 func TestNameSavesAsSettingsCloses(t *testing.T) {
 	a := templatesApp(t)
 	a.settingsOpen = true
-	tt := ui.NewTester(func(c *ui.Context) {
-		if a.settingsOpen {
-			a.accountSettings(c)
-		}
-		a.keepName()
+	tt := newTester(t, func() {
+		a.mountUI()
+		ui.Show(func() bool {
+			a.track()
+			return a.settingsOpen
+		}, func() {
+			a.accountSettings()
+		})
 	}, 800, 900)
 	tt.Frame()
 	r, ok := tt.Find(locales.SettingsName())
 	if !ok {
 		t.Fatal("no name row")
 	}
-	tt.ClickAt(790-110, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: 790 - 110, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyEnd)
 	tt.Type(" Lee")
 	tt.Frame()
@@ -415,6 +421,7 @@ func TestNameSavesAsSettingsCloses(t *testing.T) {
 		t.Fatalf("saved %q while typing, edited %v", got, a.account.nameEdited)
 	}
 	a.settingsOpen = false
+	a.touch()
 	tt.Frame()
 	if got := a.st.Session().DisplayName; got != want || a.account.nameEdited {
 		t.Errorf("account's name %q, edited %v", got, a.account.nameEdited)
@@ -470,7 +477,7 @@ func TestSignedOutSavesAProviderKeptHere(t *testing.T) {
 		t.Helper()
 		until(&a.form.reading, "the key kept here")
 	}
-	tt := ui.NewTester(a.providerDialog, 900, 800)
+	tt := newTester(t, a.providerDialog, 900, 800)
 	a.newProvider(agents.PresetByID("deepseek"))
 	a.form.baseURL, a.form.apiKey = hs.URL, "sk-test"
 	tt.Frame()
@@ -586,7 +593,7 @@ func TestKeptKeyStaysWithItsAddress(t *testing.T) {
 		t.Fatal("its address's models were not listed")
 	}
 
-	tt := ui.NewTester(a.providerDialog, 900, 800)
+	tt := newTester(t, a.providerDialog, 900, 800)
 	tt.Frame()
 	if err := tt.Click(locales.SettingsBaseURL()); err != nil {
 		t.Fatalf("no address field in %v: %v", tt.Texts(), err)
@@ -709,13 +716,18 @@ func TestDevicesFollowTheAccount(t *testing.T) {
 	}))
 	t.Cleanup(hs.Close)
 	a.backend = remote.SignedInForTest(hs.URL, a.st, "u1")
-	signIn := func(id string) { a.session = store.Session{UserID: id, Email: id + "@example.com", SignedIn: true} }
-	signIn("u1")
-	shown := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		if shown {
-			a.accountSettings(c)
+	signIn := func(id string) {
+		a.session = store.Session{UserID: id, Email: id + "@example.com", SignedIn: true}
+		if a.revSig != nil {
+			a.touch()
 		}
+	}
+	signIn("u1")
+	shown := ui.NewSignal(true)
+	tt := newTester(t, func() {
+		ui.Show(shown.Get, func() {
+			a.accountSettings()
+		})
 		a.keepName()
 	}, 800, 900)
 	tt.Frame()
@@ -735,9 +747,9 @@ func TestDevicesFollowTheAccount(t *testing.T) {
 	if tt.HasText("New iPad") {
 		t.Fatal("loaded again in every frame")
 	}
-	shown = false
+	shown.Set(false)
 	tt.Frame()
-	shown = true
+	shown.Set(true)
 	tt.Frame()
 	if !tt.HasText("New iPad") {
 		t.Errorf("reopened, devices show %v", tt.Texts())
@@ -755,7 +767,7 @@ func TestDeleteAccountAsksForDELETE(t *testing.T) {
 	t.Cleanup(hs.Close)
 	a.backend = remote.SignedInForTest(hs.URL, a.st, "u1")
 	a.account.deleteOpen = true
-	tt := ui.NewTester(func(c *ui.Context) { a.deleteAccountDialog(c) }, 800, 600)
+	tt := newTester(t, func() { a.deleteAccountDialog() }, 800, 600)
 	tt.Frame()
 	a.account.confirm = "DELET"
 	tt.Frame()
@@ -802,7 +814,7 @@ func TestConflictOffersTheVersionNotKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reloadAll()
-	tt := ui.NewTester(func(c *ui.Context) { a.offlineSettings(c) }, 900, 900)
+	tt := newTester(t, func() { a.offlineSettings() }, 900, 900)
 	tt.Frame()
 	if err := tt.Click(locales.SettingsResolve()); err != nil {
 		t.Fatal(err)
@@ -905,8 +917,8 @@ func TestAnEndedProviderFormListsNoModels(t *testing.T) {
 func TestOpenLinksWithAModifierClick(t *testing.T) {
 	a := templatesApp(t)
 	a.settings.Theme = "system"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(640).Children(func() { a.generalSettings(c) })
+	tt := newTester(t, func() {
+		ui.Column().Style(s.Width(640)).Children(func() { a.generalSettings() })
 	}, 700, 700)
 	key := "Ctrl"
 	if runtime.GOOS == "darwin" {
@@ -958,7 +970,7 @@ func TestEditingAProviderKeepsItsModel(t *testing.T) {
 	if err := agents.SetLocalKey(p.ID, "sk-kept"); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.providerDialog, 900, 800)
+	tt := newTester(t, a.providerDialog, 900, 800)
 	a.editProvider(&p)
 	until(func() bool { return a.form.reading }, "the key")
 	until(func() bool { return a.form.fetching }, "the models")
@@ -1018,9 +1030,9 @@ func TestTheProjectSignInCancels(t *testing.T) {
 		}
 	}
 	a.settingsOpen, a.settingsSection = true, "account"
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(t, func() {
 		if a.settingsOpen {
-			a.settingsDialog(c)
+			a.settingsDialog()
 		}
 	}, 1000, 800)
 	ctx := start()

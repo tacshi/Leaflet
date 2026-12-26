@@ -29,6 +29,8 @@
   "appErrorNotSaved": "ここで開いているページを保存できませんでした。",
   "appErrorReadOnly": "このページは変更できません。",
   "appDeleted": "「{title}」を削除しました",
+  "shellSidebarWidth": "サイドバーの幅",
+  "shellPanelWidth": "サイドパネルの幅",
   "shellShowSidebar": "サイドバーを表示",
   "shellNoPageOpen": "ページが開かれていません",
   "shellNoPageHint": "サイドバーでページを選ぶか、新しいページを作成してください。",

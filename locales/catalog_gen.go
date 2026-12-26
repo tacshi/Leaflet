@@ -524,6 +524,38 @@ func (msgs Messages) AppDeleted(title string) string {
 	return Catalog.Format(msgs.locale, "appDeleted", map[string]any{"title": title})
 }
 
+// ShellSidebarWidth says "Sidebar width"
+// in the language the app shows.
+//
+// Accessible name of the divider that resizes the left sidebar.
+func ShellSidebarWidth() string {
+	return Catalog.Say("shellSidebarWidth", nil)
+}
+
+// ShellSidebarWidth says "Sidebar width"
+// in the language of msgs.
+//
+// Accessible name of the divider that resizes the left sidebar.
+func (msgs Messages) ShellSidebarWidth() string {
+	return Catalog.Format(msgs.locale, "shellSidebarWidth", nil)
+}
+
+// ShellPanelWidth says "Side panel width"
+// in the language the app shows.
+//
+// Accessible name of the divider that resizes the right panel.
+func ShellPanelWidth() string {
+	return Catalog.Say("shellPanelWidth", nil)
+}
+
+// ShellPanelWidth says "Side panel width"
+// in the language of msgs.
+//
+// Accessible name of the divider that resizes the right panel.
+func (msgs Messages) ShellPanelWidth() string {
+	return Catalog.Format(msgs.locale, "shellPanelWidth", nil)
+}
+
 // ShellShowSidebar says "Show sidebar"
 // in the language the app shows.
 //

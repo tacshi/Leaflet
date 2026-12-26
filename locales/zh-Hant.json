@@ -29,6 +29,8 @@
   "appErrorNotSaved": "Leaflet 無法儲存這裡開啟的頁面。",
   "appErrorReadOnly": "此頁面無法更改。",
   "appDeleted": "已刪除「{title}」",
+  "shellSidebarWidth": "邊欄寬度",
+  "shellPanelWidth": "右側面板寬度",
   "shellShowSidebar": "顯示邊欄",
   "shellNoPageOpen": "未開啟頁面",
   "shellNoPageHint": "在邊欄中選擇一個頁面，或新增一個。",

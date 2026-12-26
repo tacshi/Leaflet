@@ -71,7 +71,7 @@ func (a *App) view() {
 					a.panel()
 				})
 			})
-		}).Second().Collapsed(func() bool {
+		}).Second().Label(locales.ShellPanelWidth()).Collapsed(func() bool {
 			a.track()
 			return !a.panelShown()
 		})
@@ -112,7 +112,7 @@ func (a *App) view() {
 					a.sidebar()
 				})
 			})
-		}, pagePane).Collapsed(func() bool {
+		}, pagePane).Label(locales.ShellSidebarWidth()).Collapsed(func() bool {
 			a.track()
 			return !a.settings.SidebarOpen
 		})

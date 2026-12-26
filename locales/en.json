@@ -170,6 +170,14 @@
       }
     }
   },
+  "shellSidebarWidth": "Sidebar width",
+  "@shellSidebarWidth": {
+    "description": "Accessible name of the divider that resizes the left sidebar."
+  },
+  "shellPanelWidth": "Side panel width",
+  "@shellPanelWidth": {
+    "description": "Accessible name of the divider that resizes the right panel."
+  },
   "shellShowSidebar": "Show sidebar",
   "@shellShowSidebar": {
     "description": "Tooltip of the title bar button that shows the hidden sidebar."

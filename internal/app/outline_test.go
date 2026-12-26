@@ -204,7 +204,7 @@ func TestSidebarSplit(t *testing.T) {
 	a.route = Route{Kind: "home"}
 	tt := newTester(t, func() { a.view() }, 1200, 700)
 	tt.Frame()
-	clickOn(t, tt, "Divider")
+	clickOn(t, tt, "Sidebar width")
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
 	if a.sidebarW <= 260 {
@@ -216,6 +216,15 @@ func TestSidebarSplit(t *testing.T) {
 	tt.Frame()
 	if a.sidebarW != sidebarMax {
 		t.Errorf("width %v, want at most %v", a.sidebarW, float32(sidebarMax))
+	}
+
+	a.panelOpen = true
+	a.touch()
+	tt.Frame()
+	for _, name := range []string{"Sidebar width", "Side panel width"} {
+		if _, ok := tt.AccessNamed(name); !ok {
+			t.Errorf("missing accessible divider %q", name)
+		}
 	}
 }
 

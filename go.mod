@@ -10,7 +10,7 @@ tool (
 )
 
 require (
-	github.com/caelyreth/untie v0.5.1
+	github.com/caelyreth/untie v0.5.3
 	github.com/coder/websocket v1.8.17
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v1.0.0-beta.16

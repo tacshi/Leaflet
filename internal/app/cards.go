@@ -210,7 +210,7 @@ func (a *App) linkPreviewBlockFor(n *doc.Node, pageID string, redraw func()) {
 					_, failed := a.images.get(imgURL, cardSide)
 					return !failed
 				}, func() {
-					netimage.Image(imgURL, netimage.Options{MaxSide: cardSide, Placeholder: style.Palette.Surface}).
+					pictureView(imgURL, netimage.Options{MaxSide: cardSide, Placeholder: style.Palette.Surface}).
 						Key("img:"+imgURL).
 						Style(style.Width(150), style.Height(96), style.NoShrink(true))
 				})

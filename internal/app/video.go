@@ -153,7 +153,7 @@ func (a *App) videoPlayer(n *doc.Node, v doc.Video, width float32) {
 					_, failed := a.images.get(imgURL, 0)
 					return !failed
 				}, func() {
-					netimage.Image(imgURL, netimage.Options{Placeholder: style.RGB(0, 0, 0)}).
+					pictureView(imgURL, netimage.Options{Placeholder: style.RGB(0, 0, 0)}).
 						Key("img:"+imgURL).
 						Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(width), style.Height(height))
 				})

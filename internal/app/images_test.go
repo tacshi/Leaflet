@@ -10,6 +10,7 @@ import (
 	"image/gif"
 	"image/png"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -119,8 +120,12 @@ func TestImagesReadOnlyTheirOwnFiles(t *testing.T) {
 	}
 	ic := newImageCache(root)
 	tr := pictureTransport{ic: ic}
-	get := func(u string) error {
-		r, err := http.NewRequest("GET", u, nil)
+	get := func(path string) error {
+		key, ok := pictureKey(fileURL(path))
+		if !ok {
+			t.Fatalf("%s has no key", path)
+		}
+		r, err := http.NewRequest("GET", key, nil)
 		if err != nil {
 			return err
 		}
@@ -128,24 +133,27 @@ func TestImagesReadOnlyTheirOwnFiles(t *testing.T) {
 		if err == nil {
 			_ = res.Body.Close()
 			if res.Header.Get("Cache-Control") != "no-store" {
-				t.Errorf("%s: the library's file is kept again on disk", u)
+				t.Errorf("%s: the library's file is kept again on disk", path)
 			}
 		}
 		return err
 	}
-	if err := get(fileURL(own)); err != nil {
+	if err := get(own); err != nil {
 		t.Errorf("own file: %v", err)
 	}
 	for _, p := range []string{secret, link, filepath.Join(root, "..", filepath.Base(outside), "id_rsa")} {
-		if err := get(fileURL(p)); !errors.Is(err, errNotOwnFile) {
+		if err := get(p); !errors.Is(err, errNotOwnFile) {
 			t.Errorf("read %s: %v", p, err)
 		}
 	}
 	// A page on the web redirecting to the library's file is refused.
-	r, _ := http.NewRequest("GET", fileURL(own), nil)
-	r.Response = &http.Response{Request: &http.Request{}}
-	if _, err := tr.RoundTrip(r); !errors.Is(err, errNotOwnFile) {
-		t.Errorf("followed a redirect to a file: %v", err)
+	key, _ := pictureKey(fileURL(own))
+	for link, want := range map[string]error{key: errNotOwnFile, fileURL(own): errNotPicture} {
+		r, _ := http.NewRequest("GET", link, nil)
+		r.Response = &http.Response{Request: &http.Request{}}
+		if _, err := tr.RoundTrip(r); !errors.Is(err, want) {
+			t.Errorf("followed a redirect to %s: %v", link, err)
+		}
 	}
 	if load(t, ic, fileURL(own)) == nil {
 		t.Error("the own picture did not show")
@@ -160,6 +168,27 @@ func TestImageFailure(t *testing.T) {
 	}
 	if pic, failed := ic.get("", 0); pic != nil || failed {
 		t.Errorf("no link: %v, failed %v", pic, failed)
+	}
+	for _, link := range []string{"data:image/png;base64,AAAA", "ftp://example.com/a.png", "a.png", "http:a.png", "https://", "http://[bad/a.png"} {
+		if pic, failed := ic.get(link, 0); pic != nil || !failed {
+			t.Errorf("%s: %v, failed %v; want it failed at once", link, pic, failed)
+		}
+	}
+}
+
+// A picture has one key however its link is spelled, and a file's, which
+// netimage reads as a web link, still names the file.
+func TestPictureKey(t *testing.T) {
+	a, okA := pictureKey("https://example.com/a b.png")
+	b, okB := pictureKey("https://example.com/a%20b.png")
+	if !okA || !okB || a != b {
+		t.Errorf("one picture has keys %q and %q", a, b)
+	}
+	path := filepath.Join(t.TempDir(), "50% off #1?.png")
+	key, ok := pictureKey(fileURL(path))
+	u, err := url.Parse(key)
+	if !ok || err != nil || u.Scheme != "http" || u.Host != libraryHost || filePath(u) != path {
+		t.Errorf("%s has the key %q, %v", path, key, err)
 	}
 }
 

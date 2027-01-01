@@ -429,6 +429,8 @@ func SetLocalSonioxKey(key string) error {
 
 const SonioxEndpoint = "wss://stt-rt.soniox.com/transcribe-websocket"
 
+var sonioxEndpoint = SonioxEndpoint
+
 type Token struct {
 	Text    string `json:"text"`
 	StartMs int    `json:"start_ms"`
@@ -469,13 +471,15 @@ func (s *Soniox) SetOnText(fn func(string)) {
 var keepAliveAfter = 8 * time.Second
 
 func DialSoniox(ctx context.Context, apiKey, model string, hints []string, speakers bool) (*Soniox, error) {
-	conn, _, err := websocket.Dial(ctx, SonioxEndpoint, nil)
+	conn, _, err := websocket.Dial(ctx, sonioxEndpoint, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + apiKey}},
+	})
 	if err != nil {
 		return nil, err
 	}
 	conn.SetReadLimit(4 << 20)
 	cfg, _ := json.Marshal(map[string]any{
-		"api_key": apiKey, "model": model, "audio_format": "pcm_s16le", "sample_rate": SampleRate, "num_channels": 1,
+		"model": model, "audio_format": "pcm_s16le", "sample_rate": SampleRate, "num_channels": 1,
 		"language_hints": hints, "enable_speaker_diarization": speakers, "enable_endpoint_detection": true,
 	})
 	if err := conn.Write(ctx, websocket.MessageText, cfg); err != nil {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -357,5 +358,123 @@ func TestPolledAsksAgainAfterAPassingFailure(t *testing.T) {
 	calls = 0
 	if err := polled(context.Background(), time.Millisecond, func() error { calls++; return transientError{errors.New("down")} }); err == nil || calls != pollRetries+1 {
 		t.Errorf("a service that stays down: %d calls, %v", calls, err)
+	}
+}
+
+func TestDialSonioxSendsKeyInHeader(t *testing.T) {
+	type seen struct {
+		auth      string
+		protocols string
+		kind      websocket.MessageType
+		first     []byte
+		readErr   error
+	}
+	got := make(chan seen, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		c, err := websocket.Accept(w, req, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.CloseNow() }()
+		kind, data, err := c.Read(req.Context())
+		got <- seen{
+			auth:      req.Header.Get("Authorization"),
+			protocols: req.Header.Get("Sec-WebSocket-Protocol"),
+			kind:      kind,
+			first:     data,
+			readErr:   err,
+		}
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	endpoint := sonioxEndpoint
+	sonioxEndpoint = "ws" + strings.TrimPrefix(srv.URL, "http")
+	t.Cleanup(func() { sonioxEndpoint = endpoint })
+
+	s, err := DialSoniox(context.Background(), "sk-live", "stt-rt-v6", []string{"en", "ja"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var msg seen
+	select {
+	case msg = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stand-in server never received the start message")
+	}
+	if msg.readErr != nil {
+		t.Fatalf("read start message: %v", msg.readErr)
+	}
+	if msg.auth != "Bearer sk-live" {
+		t.Errorf("Authorization header = %q, want %q", msg.auth, "Bearer sk-live")
+	}
+	if msg.protocols != "" {
+		t.Errorf("Sec-WebSocket-Protocol = %q, want empty", msg.protocols)
+	}
+	if msg.kind != websocket.MessageText {
+		t.Errorf("first message type = %v, want text", msg.kind)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(msg.first, &raw); err != nil {
+		t.Fatalf("unmarshal start message: %v", err)
+	}
+	if _, hasKey := raw["api_key"]; hasKey {
+		t.Errorf("start message still contains api_key: %s", msg.first)
+	}
+	var start struct {
+		Model              string   `json:"model"`
+		AudioFormat        string   `json:"audio_format"`
+		SampleRate         int      `json:"sample_rate"`
+		NumChannels        int      `json:"num_channels"`
+		LanguageHints      []string `json:"language_hints"`
+		SpeakerDiarization bool     `json:"enable_speaker_diarization"`
+		EndpointDetection  bool     `json:"enable_endpoint_detection"`
+	}
+	if err := json.Unmarshal(msg.first, &start); err != nil {
+		t.Fatalf("unmarshal typed start message: %v", err)
+	}
+	if start.Model != "stt-rt-v6" ||
+		start.AudioFormat != "pcm_s16le" ||
+		start.SampleRate != SampleRate ||
+		start.NumChannels != 1 ||
+		!slices.Equal(start.LanguageHints, []string{"en", "ja"}) ||
+		!start.SpeakerDiarization ||
+		!start.EndpointDetection {
+		t.Errorf("start message fields = %+v", start)
+	}
+}
+
+func TestDialSonioxRejectsWrongKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		c, err := websocket.Accept(w, req, nil)
+		if err != nil {
+			return
+		}
+		_ = c.Write(req.Context(), websocket.MessageText, []byte(`{"tokens":[],"error_code":401,"error_type":"unauthenticated","error_message":"Incorrect API key provided."}`))
+		_ = c.Close(websocket.StatusNormalClosure, "")
+	}))
+	defer srv.Close()
+
+	endpoint := sonioxEndpoint
+	sonioxEndpoint = "ws" + strings.TrimPrefix(srv.URL, "http")
+	t.Cleanup(func() { sonioxEndpoint = endpoint })
+
+	s, err := DialSoniox(context.Background(), "sk-wrong", "stt-rt-v6", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segs, err := s.Finish()
+	if len(segs) != 0 {
+		t.Errorf("segments = %+v, want none", segs)
+	}
+	if err == nil || !strings.Contains(err.Error(), "Incorrect API key provided.") {
+		t.Errorf("Finish error = %v, want 401 message", err)
+	}
+	if s.Lost() == nil {
+		t.Error("Lost() = nil, want non-nil error")
 	}
 }

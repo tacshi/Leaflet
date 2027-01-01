@@ -85,7 +85,7 @@ func (a *App) factCard(card doc.Card, width float32) {
 					_, failed := a.images.get(imgURL, factSide)
 					return !failed
 				}, func() {
-					netimage.Image(imgURL, netimage.Options{MaxSide: factSide, Placeholder: style.Palette.Surface}).
+					pictureView(imgURL, netimage.Options{MaxSide: factSide, Placeholder: style.Palette.Surface}).
 						Key("img:"+imgURL).
 						Style(style.Width(side), style.Height(side*5/4), style.Radius(12), style.NoShrink(true))
 				})

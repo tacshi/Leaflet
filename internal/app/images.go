@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"image"
 	"io"
@@ -115,14 +116,25 @@ func (ic *imageCache) get(link string, side int) (pic ui.ImageSource, failed boo
 	if link == "" || ic == nil {
 		return nil, false
 	}
-	src := netimage.Load(link, netimage.Options{MaxSide: side}).Get()
+	key, ok := pictureKey(link)
+	if !ok {
+		return nil, true
+	}
+	src := netimage.Load(key, netimage.Options{MaxSide: side}).Get()
 	if src != nil {
 		return src, false
 	}
-	return nil, ic.isFailed(link)
+	return nil, ic.isFailed(key)
 }
 
-func (ic *imageCache) isFailed(link string) bool {
+// pictureView shows the picture at link, sharing the bitmap get returns for
+// the same link and side.
+func pictureView(link string, o netimage.Options) ui.Element {
+	key, _ := pictureKey(link)
+	return netimage.Image(key, o)
+}
+
+func (ic *imageCache) isFailed(key string) bool {
 	c := ui.Current()
 	ic.mu.Lock()
 	if ic.failCtx != c || ic.failSig == nil {
@@ -134,18 +146,16 @@ func (ic *imageCache) isFailed(link string) bool {
 	ic.mu.Unlock()
 	sig.Get()
 
-	key := gifKey(link)
 	ic.mu.Lock()
 	at, ok := ic.failed[key]
 	ic.mu.Unlock()
 	return ok && time.Since(at) < imageRetryIn
 }
 
-func (ic *imageCache) recordOutcome(link string, ok bool) {
-	if ic == nil || link == "" {
+func (ic *imageCache) recordOutcome(key string, ok bool) {
+	if ic == nil || key == "" {
 		return
 	}
-	key := gifKey(link)
 	ic.mu.Lock()
 	changed := false
 	if ok {
@@ -181,28 +191,47 @@ func filePath(u *url.URL) string {
 	return filepath.FromSlash(p)
 }
 
-// gifKey is how a link names its GIF, the same however it is spelled.
-func gifKey(link string) string {
-	if u, err := url.Parse(link); err == nil {
-		return u.String()
+// libraryHost stands for this computer in the links netimage reads the
+// library's files by, as it takes only http and https ones. It is another
+// each run, so that no page, picture or redirect can name it.
+var libraryHost = strings.ToLower(rand.Text()) + ".invalid"
+
+// pictureKey is the link netimage and imageCache know the picture at link by,
+// the same however link is spelled; ok is false for a link that can't be a
+// picture's.
+func pictureKey(link string) (key string, ok bool) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return "", false
 	}
-	return link
+	switch u.Scheme {
+	case "http", "https":
+	case "file":
+		u.Scheme, u.Host = "http", libraryHost
+	default:
+		return "", false
+	}
+	if u.Host == "" || u.Opaque != "" {
+		return "", false
+	}
+	return u.String(), true
 }
 
-func (ic *imageCache) keepGIF(link string, data []byte) {
+func (ic *imageCache) keepGIF(key string, data []byte) {
 	ic.mu.Lock()
 	defer ic.mu.Unlock()
-	ic.gifs[gifKey(link)] = &gifData{data: data, used: time.Now()}
+	ic.gifs[key] = &gifData{data: data, used: time.Now()}
 }
 
 // player returns a player of the animated GIF at link for the block, nil
 // while it's made, or for a picture that doesn't move. done is called once
 // it's made.
 func (ic *imageCache) player(link, block string, done func()) *ui.VideoPlayer {
+	gif, _ := pictureKey(link)
+	key := gif + "#" + block
 	ic.mu.Lock()
 	defer ic.mu.Unlock()
-	g, ok := ic.gifs[gifKey(link)]
-	key := gifKey(link) + "#" + block
+	g, ok := ic.gifs[gif]
 	if !ok || ic.making[key] {
 		return nil
 	}
@@ -224,7 +253,6 @@ func (ic *imageCache) player(link, block string, done func()) *ui.VideoPlayer {
 	}
 	ic.making[key] = true
 	data, cleared := g.data, ic.cleared
-	normLink := gifKey(link)
 	go func() {
 		d, err := ui.NewGIFDecoder(data)
 		if err != nil {
@@ -238,7 +266,7 @@ func (ic *imageCache) player(link, block string, done func()) *ui.VideoPlayer {
 					_ = c.Close()
 				}
 			} else {
-				ic.players[key] = &gifPlayer{dec: d, link: normLink, shown: time.Now()}
+				ic.players[key] = &gifPlayer{dec: d, link: gif, shown: time.Now()}
 			}
 		}
 		ic.mu.Unlock()
@@ -322,15 +350,15 @@ func (ic *imageCache) release(now time.Time) {
 		}
 		delete(ic.players, key)
 	}
-	for link, g := range ic.gifs {
+	for key, g := range ic.gifs {
 		if now.Sub(g.used) >= gifIdle {
-			delete(ic.gifs, link)
-			gone = append(gone, link)
+			delete(ic.gifs, key)
+			gone = append(gone, key)
 		}
 	}
 	ic.mu.Unlock()
-	for _, link := range gone {
-		netimage.Forget(link)
+	for _, key := range gone {
+		netimage.Forget(key)
 	}
 }
 
@@ -377,13 +405,13 @@ func (t pictureTransport) cache() *imageCache {
 
 func (t pictureTransport) RoundTrip(r *http.Request) (res *http.Response, retErr error) {
 	ic := t.cache()
-	origURL := firstURL(r)
+	key := firstURL(r)
 	defer func() {
-		ic.recordOutcome(origURL, retErr == nil && res != nil && res.StatusCode == http.StatusOK)
+		ic.recordOutcome(key, retErr == nil && res != nil && res.StatusCode == http.StatusOK)
 	}()
 	var data []byte
-	switch r.URL.Scheme {
-	case "file":
+	switch {
+	case r.URL.Host == libraryHost:
 		// Only as asked for: a page on the web can't redirect to a file.
 		if r.Response != nil || ic == nil {
 			return nil, errNotOwnFile
@@ -400,7 +428,7 @@ func (t pictureTransport) RoundTrip(r *http.Request) (res *http.Response, retErr
 		// It's on disk already: netimage keeps no copy.
 		res = &http.Response{Status: "200 OK", StatusCode: http.StatusOK, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 			Header: http.Header{"Cache-Control": {"no-store"}}, Request: r}
-	case "http", "https":
+	case r.URL.Scheme == "http", r.URL.Scheme == "https":
 		got, err := t.web.RoundTrip(r)
 		if err != nil || got.StatusCode != http.StatusOK {
 			return got, err
@@ -421,7 +449,7 @@ func (t pictureTransport) RoundTrip(r *http.Request) (res *http.Response, retErr
 		return nil, err
 	}
 	if animatedGIF(data) && ic != nil {
-		ic.keepGIF(origURL, data)
+		ic.keepGIF(key, data)
 		// Kept in memory only, as its player is, so it plays after a restart.
 		res.Header.Set("Cache-Control", "no-store")
 	}
@@ -431,7 +459,7 @@ func (t pictureTransport) RoundTrip(r *http.Request) (res *http.Response, retErr
 	return res, nil
 }
 
-// firstURL is the link asked for, before redirects.
+// firstURL is the link asked for, before redirects: the picture's key.
 func firstURL(r *http.Request) string {
 	for r.Response != nil && r.Response.Request != nil {
 		r = r.Response.Request
